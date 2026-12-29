@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Portable, zero-cost parallel bit deposit and extract (PDEP/PEXT) with prepared masks"
 license = "MIT"
+repository = "https://github.com/RReverser/pdep-rs"
 keywords = ["pdep", "pext", "bmi2", "bit-manipulation", "no-std"]
 categories = ["no-std::no-alloc", "algorithms", "hardware-support"]
 
