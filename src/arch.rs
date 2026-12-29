@@ -1,7 +1,9 @@
 //! No hardware support on this target: everything goes through the software
 //! implementation, and a prepared mask is its precomputed table.
 
-pub(crate) const BACKEND: crate::Backend = crate::Backend::Software;
+pub(crate) fn backend() -> crate::Backend {
+    crate::Backend::Software
+}
 
 macro_rules! width {
     ($w:ident, $T:ty) => {
@@ -13,6 +15,11 @@ macro_rules! width {
             #[inline]
             pub const fn prep(mask: $T) -> P {
                 soft::prep(mask)
+            }
+
+            #[inline]
+            pub fn prep_runtime(mask: $T) -> P {
+                soft::prep_fast(mask)
             }
 
             #[inline(always)]

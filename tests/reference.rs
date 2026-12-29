@@ -87,6 +87,8 @@ macro_rules! tests {
                 );
                 assert_eq!(Mask::from(mask).deposit(x), deposited);
                 assert_eq!(Mask::from(mask).extract(x), extracted);
+                assert_eq!(Mask::from(mask).deposit_const(x), deposited);
+                assert_eq!(Mask::from(mask).extract_const(x), extracted);
                 assert_eq!(prepared.get(), mask);
             }
 
@@ -195,10 +197,12 @@ fn mask_is_a_value() {
     assert!(HashSet::from([mask]).contains(&Mask::from(0xF0F0)));
 }
 
-/// With hardware support a prepared mask must cost nothing.
+/// With hardware support a prepared mask must cost nothing. (On x86 that
+/// depends on more than this test can see.)
 #[test]
 fn mask_size() {
-    if Backend::ACTIVE.is_hardware() {
+    let x86 = cfg!(any(target_arch = "x86", target_arch = "x86_64"));
+    if Backend::active().is_hardware() && !x86 {
         assert_eq!(size_of::<Mask<u8>>(), size_of::<u8>());
         assert_eq!(size_of::<Mask<u64>>(), size_of::<u64>());
         assert_eq!(size_of::<Mask<u128>>(), size_of::<u128>());
@@ -209,7 +213,7 @@ fn mask_size() {
 /// Lets a test run assert that it got the backend it meant to test.
 #[test]
 fn expected_backend() {
-    if let Some(expected) = option_env!("PDEP_EXPECT_BACKEND") {
-        assert_eq!(format!("{:?}", Backend::ACTIVE), expected);
+    if let Ok(expected) = std::env::var("PDEP_EXPECT_BACKEND") {
+        assert_eq!(format!("{:?}", Backend::active()), expected);
     }
 }

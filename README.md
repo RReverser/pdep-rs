@@ -1,7 +1,7 @@
 # pdep
 
 Parallel bit deposit and extract (PDEP and PEXT) for every Rust target, as a
-single instruction wherever the CPU has one.
+single instruction wherever the CPU has a fast one.
 
 ```rust
 use pdep::{Mask, ParallelBits};
@@ -25,47 +25,57 @@ assert_eq!(interleave(0b0011, 0b0101), 0b0010_0111);
 
 `ParallelBits` adds `pdep` and `pext` to `u8`, `u16`, `u32`, `u64`, `u128`
 and `usize`. `Mask<T>` is a mask prepared for repeated use, with `deposit` and
-`extract`. Building one is `const`, and so are its `deposit_const` and
-`extract_const`, for computing tables at compile time. The crate is `no_std`
-and has no dependencies.
+`extract`: make one with `Mask::new` in a constant and with `Mask::from` at
+run time. A constant mask also has `deposit_const` and `extract_const`, for
+computing tables at compile time. The crate is `no_std` and has no
+dependencies.
 
 ## Backends
 
-The implementation is picked at compile time from the target features the
-crate is built with, the way the `wide` crate picks its SIMD backend. There is
-no run-time detection.
-
-| Target | Needs | Instructions | Tested |
+| Target | Used when | Instructions | Tested |
 | --- | --- | --- | --- |
-| x86, x86-64 | `bmi2` | `PDEP`, `PEXT` | on hardware |
-| AArch64 | `sve2-bitperm` | `BDEP`, `BEXT` | under QEMU |
-| PowerPC64 | `--cfg pdep_power10` | `PDEPD`, `PEXTD` | under QEMU |
-| s390x | `miscellaneous-extensions-4` (z17) | `BDEPG`, `BEXTG` | assembled only, never run |
-| anything else | nothing | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; builds for WebAssembly |
+| x86, x86-64 | the CPU has fast BMI2, checked at run time | `PDEP`, `PEXT` | on hardware; the check under QEMU as Zen 1, Zen 3, Haswell and Nehalem |
+| AArch64 | built with `sve2-bitperm` | `BDEP`, `BEXT` | under QEMU |
+| PowerPC64 | built with `--cfg pdep_power10` | `PDEPD`, `PEXTD` | under QEMU |
+| s390x | built with `miscellaneous-extensions-4` (z17) | `BDEPG`, `BEXTG` | assembled only, never run |
+| anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; builds for WebAssembly |
 
-To enable a backend, tell rustc what the CPU can do, for example in
+`pdep::Backend::active()` says which one is in use.
+
+### x86
+
+AMD processors before Zen 3 (Excavator, Zen, Zen+, Zen 2, and Hygon's
+derivatives) have BMI2 but implement `PDEP` and `PEXT` in slow microcode, so
+having the feature is not a reason to use it. The crate therefore looks at
+the CPU the first time it is used, and takes the software backend if BMI2 is
+missing or the CPU is one of those. This works the same whether or not the
+build enables `bmi2`, so an ordinary build gets the instructions too, as a
+call.
+
+Afterwards each operation reads one byte, compares it and takes a
+well-predicted branch. The byte is a relaxed atomic, which on x86 is a plain
+load with no locking.
+
+The check disappears completely, leaving the bare instruction, in builds that
+cannot run on the slow processors anyway: those that enable `bmi2` together
+with `vaes`, `vpclmulqdq` or `avx512f`, none of which AMD had before Zen 3.
+`-C target-cpu=native` on Zen 3 or later, or on Intel from Ice Lake, is such
+a build, and so is `-C target-cpu=x86-64-v4`.
+
+### Other architectures
+
+Elsewhere the backend is picked at compile time from the target features the
+crate is built with, the way the `wide` crate picks its SIMD backend. To
+enable one, tell rustc what the CPU can do, for example in
 `.cargo/config.toml`:
 
 ```toml
 [build]
 rustflags = ["-C", "target-cpu=native"]
-# or, to name the feature: ["-C", "target-feature=+bmi2"]
 ```
 
-`pdep::Backend::ACTIVE` says which one a build ended up with.
-
-With a hardware backend, `Mask<T>` is the mask and nothing else, and both
-`x.pext(mask)` and `MASK.extract(x)` compile to the one instruction. On
-AArch64 that is a vector instruction, so the values also move to vector
-registers and back.
-
-### Things to know
-
-- **AMD before Zen 3** (Excavator, Zen, Zen+, Zen 2) has BMI2 but implements
-  `PDEP` and `PEXT` in slow microcode. `target-cpu=native` on those CPUs
-  selects them anyway, and they can be slower there than the software
-  backend with a prepared mask. To avoid that, add
-  `-C target-feature=-bmi2`.
+- **AArch64**: the instructions are vector ones, so the values also move to
+  vector registers and back.
 - **Power10** has to be requested with `--cfg pdep_power10` in `RUSTFLAGS`,
   next to `-C target-cpu=pwr10`, because stable Rust does not expose PowerPC
   target features to conditional compilation. On nightly, the
@@ -77,15 +87,19 @@ registers and back.
   significant end, so the crate adds the same shifts GCC emits for
   `__builtin_bitcompressg` and `__builtin_bitexpandg`, and the generated
   code matches GCC's. Run the tests on real hardware before relying on it.
-- The backend is fixed for the whole build. A function with its own
-  `#[target_feature(enable = "bmi2")]` still gets whatever the crate was
-  compiled with.
 
-## Without hardware support
+A function with its own `#[target_feature]` attribute does not change the
+choice: it gets whatever the crate was compiled with.
 
-The software backend uses the compress and expand networks from
-*Hacker's Delight*. Nearly all of their work depends on the mask alone, and
-`Mask` does that part once:
+## Prepared masks
+
+Where the build is certain to use the instructions (everything in the table
+above except x86 with the run-time check), `Mask<T>` is the mask and nothing
+else, and `MASK.extract(x)` is the same single instruction as `x.pext(mask)`.
+
+Everywhere else it is what makes the software backend usable. That backend
+uses the compress and expand networks from *Hacker's Delight*, where nearly
+all the work depends on the mask alone, and `Mask` does that part once:
 
 - `Mask::extract` and `Mask::deposit` are a fixed sequence of about 30
   simple instructions for 64 bits, with no branches and no dependence on the
@@ -96,13 +110,20 @@ The software backend uses the compress and expand networks from
   (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or `zbkc` on RISC-V), but
   they remain an order of magnitude slower than a prepared mask.
 
-For a rough idea, on one 2.3 GHz Xeon, 64-bit operations in a loop took about
-0.3 ns each with BMI2, 1.3 ns with a prepared mask in software, and 10 to 15
-ns with a new mask on every call in software. A bit-by-bit loop over the
-same masks took 10 to 25 ns.
+Such a `Mask<T>` stores the table next to the mask, so it is 7 times the
+size of `T` for 64 and 128 bits, and less for narrower types. On x86,
+`Mask::from` leaves the table empty when the CPU is going to use the
+instructions.
 
-A software `Mask<T>` stores the table next to the mask, so it is 7 times the
-size of `T` for 64 bits and 128 bits, and less for narrower types.
+For a rough idea, on one 2.3 GHz Xeon, 64-bit operations in a loop took:
+
+| | ns |
+| --- | --- |
+| BMI2, no check | 0.3 |
+| BMI2 behind the run-time check | 0.4 to 0.5 |
+| software, prepared mask | 1.3 |
+| software, new mask on every call | 10 to 15 |
+| a bit-by-bit loop | 10 to 25 |
 
 ## Naming
 

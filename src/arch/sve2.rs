@@ -7,7 +7,9 @@
 
 use core::arch::asm;
 
-pub(crate) const BACKEND: crate::Backend = crate::Backend::Sve2;
+pub(crate) fn backend() -> crate::Backend {
+    crate::Backend::Sve2
+}
 
 #[inline(always)]
 fn pdep64(x: u64, mask: u64) -> u64 {

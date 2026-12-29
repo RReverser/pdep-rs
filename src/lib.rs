@@ -28,6 +28,11 @@ macro_rules! hardware_api {
             }
 
             #[inline(always)]
+            pub fn prep_runtime(mask: $T) -> P {
+                mask
+            }
+
+            #[inline(always)]
             pub const fn mask(p: &P) -> $T {
                 *p
             }
@@ -65,12 +70,34 @@ macro_rules! hardware_api {
     };
 }
 
+// AMD has VAES, VPCLMULQDQ and AVX-512 only since Zen 3 or later, which is
+// also when its BMI2 stopped being microcode. A build that requires one of
+// them therefore can't run where BMI2 is slow.
 #[cfg_attr(
     all(
         any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "bmi2"
+        target_feature = "bmi2",
+        any(
+            target_feature = "vaes",
+            target_feature = "vpclmulqdq",
+            target_feature = "avx512f"
+        )
     ),
     path = "arch/bmi2.rs"
+)]
+#[cfg_attr(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        not(all(
+            target_feature = "bmi2",
+            any(
+                target_feature = "vaes",
+                target_feature = "vpclmulqdq",
+                target_feature = "avx512f"
+            )
+        ))
+    ),
+    path = "arch/x86.rs"
 )]
 #[cfg_attr(
     all(target_arch = "aarch64", target_feature = "sve2-bitperm"),
@@ -134,6 +161,12 @@ mod w128 {
     pub const fn prep(mask: u128) -> P {
         let [lo, hi] = split(mask);
         [w64::prep(lo), w64::prep(hi)]
+    }
+
+    #[inline]
+    pub fn prep_runtime(mask: u128) -> P {
+        let [lo, hi] = split(mask);
+        [w64::prep_runtime(lo), w64::prep_runtime(hi)]
     }
 
     #[inline(always)]
@@ -223,6 +256,9 @@ pub trait ParallelBits: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
     type Prepared: Copy;
 
     #[doc(hidden)]
+    fn prepare(mask: Self) -> Self::Prepared;
+
+    #[doc(hidden)]
     fn pdep_prepared(prepared: &Self::Prepared, x: Self) -> Self;
 
     #[doc(hidden)]
@@ -245,6 +281,11 @@ macro_rules! word {
             }
 
             type Prepared = $w::P;
+
+            #[inline]
+            fn prepare(mask: Self) -> Self::Prepared {
+                $w::prep_runtime(mask as $Word)
+            }
 
             #[inline]
             fn pdep_prepared(prepared: &Self::Prepared, x: Self) -> Self {
@@ -292,12 +333,16 @@ pub fn pext<T: ParallelBits>(x: T, mask: T) -> T {
 
 /// A mask prepared for repeated use.
 ///
-/// Where the hardware has the instructions, this is a plain wrapper around
-/// the mask and using it compiles to the same single instruction as
-/// [`ParallelBits`]. Elsewhere it also holds what the software implementation
-/// derives from the mask, which is nearly all of its work; applying it to a
-/// value is then a short branch-free sequence of shifts. Its size therefore
-/// depends on the target, up to 7 times that of `T`.
+/// Where the build is certain to have fast instructions, this is a plain
+/// wrapper around the mask and using it compiles to the same single
+/// instruction as [`ParallelBits`]. Elsewhere it also holds what the software
+/// implementation derives from the mask, which is nearly all of its work;
+/// applying it to a value is then a short branch-free sequence of shifts. Its
+/// size therefore depends on the target, up to 7 times that of `T`.
+///
+/// For a mask that is only known at run time, use `Mask::from(mask)`, which
+/// prepares faster than [`Mask::new`] and only as much as the CPU it runs on
+/// needs.
 ///
 /// [`Mask::new`] is `const`, so a mask that is known at compile time costs
 /// nothing to prepare at run time on any target:
@@ -368,7 +413,9 @@ macro_rules! by_width {
 }
 
 impl<T: ParallelBits> Mask<T> {
-    /// Prepares `mask` for repeated use.
+    /// Prepares `mask` for repeated use, in a `const` context.
+    ///
+    /// At run time, prefer `Mask::from(mask)`.
     #[inline]
     #[must_use]
     pub const fn new(mask: T) -> Self {
@@ -440,10 +487,11 @@ impl<T: ParallelBits> Mask<T> {
     }
 }
 
+/// Prepares a mask for repeated use, at run time.
 impl<T: ParallelBits> From<T> for Mask<T> {
     #[inline]
     fn from(mask: T) -> Self {
-        Self::new(mask)
+        Self(T::prepare(mask))
     }
 }
 
@@ -469,11 +517,11 @@ impl<T: ParallelBits> Hash for Mask<T> {
     }
 }
 
-/// What does the work on the target this crate was compiled for.
+/// What does the work.
 ///
-/// The choice is made at compile time from the enabled target features, as
-/// in `-C target-cpu=native` or `-C target-feature=+bmi2`; there is no
-/// run-time detection.
+/// Outside x86 the choice is made at compile time from the enabled target
+/// features, as in `-C target-cpu=native`. On x86 it is made when the program
+/// runs, unless the build can only run on CPUs with fast BMI2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Backend {
@@ -491,7 +539,12 @@ pub enum Backend {
 
 impl Backend {
     /// The backend in use.
-    pub const ACTIVE: Self = arch::BACKEND;
+    ///
+    /// On x86 this can depend on the CPU the program is running on.
+    #[must_use]
+    pub fn active() -> Self {
+        arch::backend()
+    }
 
     /// Whether this backend is a hardware instruction.
     #[must_use]

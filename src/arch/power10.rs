@@ -3,7 +3,9 @@
 
 use core::arch::asm;
 
-pub(crate) const BACKEND: crate::Backend = crate::Backend::Power10;
+pub(crate) fn backend() -> crate::Backend {
+    crate::Backend::Power10
+}
 
 #[inline(always)]
 fn pdep64(x: u64, mask: u64) -> u64 {
