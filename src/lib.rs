@@ -170,12 +170,69 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// The integer that a [`Word`] is, or for `usize` the one it is as wide as.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub enum Width {
+    W8,
+    W16,
+    W32,
+    W64,
+    W128,
+}
+
+/// Returns `a` as the type that it already is, under another name.
+///
+/// `const` code cannot call trait methods, so a `const fn` that takes any
+/// [`Word`] has no other way to get to the integer that the word is.
+///
+/// # Safety
+///
+/// `A` and `B` are the same type, or `usize` and the integer of its width.
+const unsafe fn same<A: Copy, B: Copy>(a: A) -> B {
+    assert!(size_of::<A>() == size_of::<B>());
+    // SAFETY: the caller promises it.
+    unsafe { core::mem::transmute_copy(&a) }
+}
+
+/// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
+/// the software implementation's module for the integer that `$T` is.
+///
+/// Inside `$body`, [`same`] is sound between `$T` and the integer of those
+/// modules, and between `$w::P` and `$T::Prepared`: `Word` is sealed, and
+/// its implementations set `WIDTH` to match both.
+macro_rules! by_width {
+    ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
+        by_width!(@match $T, $w, $soft, $body,
+            W8: arch::w8, soft::w8;
+            W16: arch::w16, soft::w16;
+            W32: arch::w32, soft::w32;
+            W64: arch::w64, soft::w64;
+            W128: w128, w128::soft;
+        )
+    };
+    (@match $T:ty, $w:ident, $soft:ident, $body:expr, $($Width:ident: $wide:path, $software:path;)*) => {
+        match <$T as Word>::WIDTH {$(
+            Width::$Width => {
+                #[allow(unused_imports)]
+                use crate::{$wide as $w, $software as $soft};
+                $body
+            }
+        )*}
+    };
+}
+
 /// The integers that can be masks and values: `u8`, `u16`, `u32`, `u64`,
 /// `u128` and `usize`.
 pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
     /// What a [`Mask`] of this type stores.
     #[doc(hidden)]
     type Prepared: Copy + Eq + Hash + fmt::Debug;
+
+    /// Which integer this type is, for code that cannot call the methods
+    /// below because it is `const`.
+    #[doc(hidden)]
+    const WIDTH: Width;
 
     #[doc(hidden)]
     fn prepare(mask: Self) -> Self::Prepared;
@@ -209,7 +266,7 @@ pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
 /// ```
 ///
 /// A mask that is known at compile time can be prepared at compile time too,
-/// with `Mask::<T>::new_const`.
+/// with [`Mask::new_const`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Mask<T: Word>(T::Prepared);
 
@@ -219,6 +276,21 @@ impl<T: Word> Mask<T> {
     #[must_use]
     pub fn new(mask: T) -> Self {
         Self(T::prepare(mask))
+    }
+
+    /// Prepares `mask` at compile time, for use at run time on any CPU.
+    /// Short for `SoftwareMask::new(mask).to_mask()`.
+    ///
+    /// ```
+    /// use pdep::Mask;
+    ///
+    /// const EVEN_BITS: Mask<u64> = Mask::new_const(0x5555_5555_5555_5555);
+    /// assert_eq!(EVEN_BITS.deposit(0b11), 0b101);
+    /// ```
+    #[inline]
+    #[must_use]
+    pub const fn new_const(mask: T) -> Self {
+        SoftwareMask::new(mask).to_mask()
     }
 
     /// Returns the mask itself.
@@ -267,11 +339,6 @@ impl<T: Word> Mask<T> {
 /// compile time with `to_mask`. At run time, use a [`Mask`]: it uses the
 /// hardware instructions where the CPU has them.
 ///
-/// The `deposit`, `extract` and `to_mask` methods exist for `u8`, `u16`,
-/// `u32`, `u64`, `u128` and `usize`. They are separate methods for each
-/// type, so the compiler must know the type before the call: write
-/// `SoftwareMask::new(0xF0_u8).to_mask()`, not `SoftwareMask::new(0xF0).to_mask()`.
-///
 /// ```
 /// use pdep::{SoftwareMask, Mask};
 ///
@@ -306,14 +373,48 @@ impl<T: Word> SoftwareMask<T> {
     pub const fn get(&self) -> T {
         self.0
     }
+
+    /// Same as [`Mask::deposit`].
+    #[inline]
+    #[must_use]
+    pub const fn deposit(&self, x: T) -> T {
+        by_width!(T, |w, soft| {
+            // SAFETY: see `by_width`.
+            unsafe { same(soft::pdep(&soft::prep(same(self.0)), same(x))) }
+        })
+    }
+
+    /// Same as [`Mask::extract`].
+    #[inline]
+    #[must_use]
+    pub const fn extract(&self, x: T) -> T {
+        by_width!(T, |w, soft| {
+            // SAFETY: see `by_width`.
+            unsafe { same(soft::pext(&soft::prep(same(self.0)), same(x))) }
+        })
+    }
+
+    /// Prepares this mask for use at run time on any CPU.
+    #[inline]
+    #[must_use]
+    pub const fn to_mask(&self) -> Mask<T> {
+        by_width!(T, |w, soft| {
+            // SAFETY: see `by_width`.
+            Mask(unsafe { same(w::from_table(&soft::prep(same(self.0)))) })
+        })
+    }
 }
 
 macro_rules! word {
-    ($T:ty, $Word:ty, $w:ident, $soft:path) => {
+    ($T:ty, $Word:ty, $w:ident, $Width:ident) => {
         impl sealed::Sealed for $T {}
 
         impl Word for $T {
             type Prepared = $w::P;
+
+            // `by_width` relies on this being the width of `$Word` and of
+            // the `$w` that `Prepared` comes from.
+            const WIDTH: Width = Width::$Width;
 
             #[inline]
             fn prepare(mask: Self) -> Self::Prepared {
@@ -335,63 +436,17 @@ macro_rules! word {
                 $w::pext(prepared, x as $Word) as $T
             }
         }
-
-        impl SoftwareMask<$T> {
-            /// Same as [`Mask::deposit`], in a `const` context.
-            #[inline]
-            #[must_use]
-            pub const fn deposit(&self, x: $T) -> $T {
-                use $soft as soft;
-                soft::pdep(&soft::prep(self.0 as $Word), x as $Word) as $T
-            }
-
-            /// Same as [`Mask::extract`], in a `const` context.
-            #[inline]
-            #[must_use]
-            pub const fn extract(&self, x: $T) -> $T {
-                use $soft as soft;
-                soft::pext(&soft::prep(self.0 as $Word), x as $Word) as $T
-            }
-
-            /// Prepares this mask for use at run time on any CPU.
-            #[inline]
-            #[must_use]
-            pub const fn to_mask(&self) -> Mask<$T> {
-                use $soft as soft;
-                Mask($w::from_table(&soft::prep(self.0 as $Word)))
-            }
-        }
-
-        impl Mask<$T> {
-            /// Prepares a mask at compile time, for use at run time on any
-            /// CPU. Short for `SoftwareMask::new(mask).to_mask()`.
-            ///
-            /// This is a separate function for each type, so the call must
-            /// name the type: `Mask::<u64>::new_const(mask)`.
-            ///
-            /// ```
-            /// use pdep::Mask;
-            ///
-            /// const EVEN_BITS: Mask<u64> = Mask::<u64>::new_const(0x5555_5555_5555_5555);
-            /// assert_eq!(EVEN_BITS.deposit(0b11), 0b101);
-            /// ```
-            #[inline]
-            #[must_use]
-            pub const fn new_const(mask: $T) -> Self {
-                SoftwareMask::new(mask).to_mask()
-            }
-        }
     };
 }
 
-word!(u8, u8, w8, soft::w8);
-word!(u16, u16, w16, soft::w16);
-word!(u32, u32, w32, soft::w32);
-word!(u64, u64, w64, soft::w64);
-word!(u128, u128, w128, w128::soft);
+word!(u8, u8, w8, W8);
+word!(u16, u16, w16, W16);
+word!(u32, u32, w32, W32);
+word!(u64, u64, w64, W64);
+word!(u128, u128, w128, W128);
 #[cfg(target_pointer_width = "16")]
-word!(usize, u16, w16, soft::w16);
+word!(usize, u16, w16, W16);
 #[cfg(target_pointer_width = "32")]
-word!(usize, u32, w32, soft::w32);
+word!(usize, u32, w32, W32);
 #[cfg(target_pointer_width = "64")]
-word!(usize, u64, w64, soft::w64);
+word!(usize, u64, w64, W64);

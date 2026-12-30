@@ -49,8 +49,8 @@ assert_eq!(middle.extract(0xABCD), 0xBC);
 assert_eq!(middle.deposit(0xBC), 0x0BC0);
 
 // Masks prepared at compile time, used at run time.
-const EVEN_BITS: Mask<u64> = Mask::<u64>::new_const(0x5555_5555_5555_5555);
-const ODD_BITS: Mask<u64> = Mask::<u64>::new_const(0xAAAA_AAAA_AAAA_AAAA);
+const EVEN_BITS: Mask<u64> = Mask::new_const(0x5555_5555_5555_5555);
+const ODD_BITS: Mask<u64> = Mask::new_const(0xAAAA_AAAA_AAAA_AAAA);
 
 /// Interleaves the bits of `x` and `y` (a Morton code).
 fn interleave(x: u32, y: u32) -> u64 {
@@ -60,19 +60,18 @@ fn interleave(x: u32, y: u32) -> u64 {
 assert_eq!(interleave(0b0011, 0b0101), 0b0010_0111);
 
 // A result computed at compile time.
-const INTERLEAVED: u64 = SoftwareMask::new(0x5555_5555_5555_5555_u64).deposit(0b0011);
+const INTERLEAVED: u64 = SoftwareMask::new(0x5555_5555_5555_5555).deposit(0b0011);
 assert_eq!(INTERLEAVED, 0b0101);
 ```
 
 - `Mask<T>`: `deposit` and `extract` with the best implementation for the
   CPU. Use it at run time. `Mask::new` makes one at run time, and
-  `Mask::<T>::new_const` at compile time.
+  `Mask::new_const` at compile time.
 - `SoftwareMask<T>`: the same methods, always in software, which makes them
   `const fn`. Use it in `const` code.
 - `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
 
-No dependencies, `no_std`, and no `unsafe` outside the calls to CPU
-instructions.
+No dependencies, `no_std`.
 
 ## Backends
 
