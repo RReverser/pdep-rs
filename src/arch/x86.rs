@@ -199,6 +199,49 @@ macro_rules! instructions {
     )*};
 }
 
+#[cfg(target_feature = "bmi2")]
+instructions! {
+    pdep8: u8, u32, pdep32, "pdep", ":e";
+    pext8: u8, u32, pext32, "pext", ":e";
+}
+
+/// Defines the instructions for an 8-bit value, each written out, for a
+/// build that does not require BMI2.
+///
+/// The compiler puts no 8-bit value in a register that it picks for a
+/// 32-bit instruction, so the value is in AL, and the instruction reads
+/// EAX. The rest of EAX can hold anything, as in `instructions!`.
+#[cfg(not(target_feature = "bmi2"))]
+macro_rules! byte_instructions {
+    ($($name:ident: $instruction:literal;)*) => {$(
+        #[inline(always)]
+        pub fn $name(_: Hardware, x: u8, mask: u32) -> u32 {
+            // The mask has no bit above the width of the value.
+            debug_assert!(mask <= u32::from(u8::MAX));
+            let result: u32;
+            // SAFETY: a `Hardware` exists only on a CPU found to have
+            // BMI2; the instruction only reads and writes the registers.
+            unsafe {
+                core::arch::asm!(
+                    concat!($instruction, " {result:e}, eax, {mask:e}"),
+                    result = lateout(reg) result,
+                    in("al") x,
+                    mask = in(reg) mask,
+                    // Not `pure`, as in `instructions!`.
+                    options(nomem, nostack, preserves_flags),
+                );
+            }
+            result
+        }
+    )*};
+}
+
+#[cfg(not(target_feature = "bmi2"))]
+byte_instructions! {
+    pdep8: "pdep";
+    pext8: "pext";
+}
+
 instructions! {
     pdep16: u16, u32, pdep32, "pdep", ":e";
     pext16: u16, u32, pext32, "pext", ":e";

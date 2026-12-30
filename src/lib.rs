@@ -131,27 +131,32 @@ extern crate std;
 
 use core::hint::select_unpredictable;
 
-/// Deposit and extract for a 16-bit value with the 32-bit instruction.
-/// x86 has its own, which can take the value without widening it.
+/// Deposit and extract for an 8-bit or a 16-bit value with the 32-bit
+/// instruction. x86 has its own, which can take the value without widening
+/// it.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-use arch::{pdep16, pext16};
+use arch::{pdep8, pdep16, pext8, pext16};
 
-/// Deposit for a 16-bit value with the 32-bit instruction.
+/// Defines deposit and extract for a value narrower than the 32-bit
+/// instruction that they use.
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-// As in `pdep128`.
-#[allow(unreachable_code)]
-fn pdep16(hardware: arch::Hardware, x: u16, mask: u32) -> u32 {
-    arch::pdep32(hardware, x.into(), mask)
+macro_rules! narrow_instructions {
+    ($($name:ident: $X:ty, $instruction:ident;)*) => {$(
+        #[inline(always)]
+        // As in `pdep128`.
+        #[allow(unreachable_code)]
+        fn $name(hardware: arch::Hardware, x: $X, mask: u32) -> u32 {
+            arch::$instruction(hardware, x.into(), mask)
+        }
+    )*};
 }
 
-/// Extract for a 16-bit value with the 32-bit instruction.
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-#[inline(always)]
-// As in `pdep128`.
-#[allow(unreachable_code)]
-fn pext16(hardware: arch::Hardware, x: u16, mask: u32) -> u32 {
-    arch::pext32(hardware, x.into(), mask)
+narrow_instructions! {
+    pdep8: u8, pdep32;
+    pext8: u8, pext32;
+    pdep16: u16, pdep32;
+    pext16: u16, pext32;
 }
 
 /// Returns the number of set bits of `x`, on a CPU with the instructions.
@@ -363,7 +368,7 @@ macro_rules! impl_words {
 }
 
 impl_words! {
-    u8: w8, u32, arch::pdep32, arch::pext32, nth_one32;
+    u8: w8, u32, pdep8, pext8, nth_one32;
     u16: w16, u32, pdep16, pext16, nth_one32;
     u32: w32, u32, arch::pdep32, arch::pext32, nth_one32;
     u64: w64, u64, arch::pdep64, arch::pext64, nth_one64;
