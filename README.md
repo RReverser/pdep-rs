@@ -220,10 +220,10 @@ their mask in the rows with `Mask::new`.
 | --- | --- | --- |
 | instruction: `extract` | 1.5, 3 | 4, 7 |
 | instruction: `nth_one` | 2.5, 7 | 5, 11 |
-| software: `extract` with a stored `Mask` | 9, 20 | 9, 17 |
+| software: `extract` with a stored `Mask` | 9, 20 | 9, 12 |
 | software: `nth_one` | 15, 32 | 8, 21 |
-| software: `Mask::new` and `extract`, carry-less multiplication | 28, 65 | 16, 32 |
-| software: `Mask::new` and `extract`, no carry-less multiplication | 74, 104 | 27, 45 |
+| software: `Mask::new` and `extract`, carry-less multiplication | 28, 65 | 15, 30 |
+| software: `Mask::new` and `extract`, no carry-less multiplication | 74, 104 | 36, 44 |
 
 The Skylake row with a carry-less multiplication is for a build that
 requires `pclmulqdq` and `avx2`. With the run-time check, the first number
