@@ -99,7 +99,11 @@ macro_rules! required_by_build {
 /// Any other build runs them behind a check of the CPU. `pure` would let
 /// the compiler run them where the code does not, which may be before the
 /// check.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
+#[cfg(any(
+    target_arch = "x86",
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", any(target_feature = "aes", feature = "std"))
+))]
 macro_rules! asm_of_feature {
     ($feature:literal, $($operands:tt)*) => {{
         #[cfg(target_feature = $feature)]
