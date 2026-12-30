@@ -107,10 +107,17 @@ but run `PDEP` and `PEXT` in slow
 
 The crate checks the CPU on the first call and uses `PDEP` and `PEXT` only on
 a CPU with BMI2 that is not one of these slow CPUs. Every build has this
-check, with or without `bmi2` enabled.
+check, with or without `bmi2` enabled. The check also asks for POPCNT, which
+every CPU with BMI2 has.
 
-Each later call costs one byte load and a predictable branch. The byte is a
-relaxed atomic: a plain load on x86, no lock.
+`Mask::new` and `nth_one` then cost one byte load and a predictable branch
+per call. The byte is a relaxed atomic: a plain load on x86, no lock.
+
+A `Mask` from `Mask::new` keeps the answer. `deposit` and `extract` on it
+cost a predictable branch and no load of the byte.
+
+A `Mask` made at compile time does not know the CPU. `deposit` and `extract`
+on it load the byte on every call.
 
 Builds that enable `bmi2` with `vaes`, `vpclmulqdq` or `avx512f` cannot run
 on the slow CPUs, so they skip the check and use the bare instruction.
