@@ -24,11 +24,9 @@ pub struct Hardware(());
 /// software implementation makes its tables faster with it.
 ///
 /// Only [`Clmul::get`] makes one.
-#[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy, Debug)]
 pub struct Clmul(());
 
-#[cfg(target_arch = "x86_64")]
 impl Clmul {
     /// Returns the proof. This build requires a CPU with PCLMULQDQ.
     #[cfg(target_feature = "pclmulqdq")]
@@ -65,8 +63,12 @@ impl Clmul {
             // CPUID is not available inside an SGX enclave, so trust the
             // build, which does not require PCLMULQDQ. Elsewhere, bit 1 is
             // PCLMULQDQ.
-            let present =
-                !cfg!(target_env = "sgx") && core::arch::x86_64::__cpuid(1).ecx & 1 << 1 != 0;
+            #[cfg(target_arch = "x86")]
+            use core::arch::x86::__cpuid;
+            #[cfg(target_arch = "x86_64")]
+            use core::arch::x86_64::__cpuid;
+
+            let present = !cfg!(target_env = "sgx") && __cpuid(1).ecx & 1 << 1 != 0;
             CPU.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
             present.then_some(Clmul(()))
         }

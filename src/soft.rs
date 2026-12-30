@@ -224,16 +224,19 @@ broadword!(
 /// general registers and back in every step.
 ///
 /// A mask narrower than 64 bits is passed with zeros above it.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[inline]
 #[target_feature(enable = "pclmulqdq")]
 fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
     use core::arch::x86_64::*;
 
     let ones = _mm_set1_epi8(-1);
     // Only the low half of each register is in use.
-    let mut m = _mm_cvtsi64_si128(mask as i64);
-    let mut mk = _mm_cvtsi64_si128((!mask << 1) as i64);
+    let mut m = _mm_set_epi64x(0, mask as i64);
+    let mut mk = _mm_set_epi64x(0, (!mask << 1) as i64);
     let mut moves = [0; STEPS];
     let mut i = 0;
     while i < STEPS {
@@ -241,7 +244,18 @@ fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
         // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
         let mp = _mm_clmulepi64_si128(mk, ones, 0);
         let mv = _mm_and_si128(mp, m);
-        moves[i] = _mm_cvtsi128_si64(mv) as u64;
+        #[cfg(target_arch = "x86_64")]
+        {
+            moves[i] = _mm_cvtsi128_si64(mv) as u64;
+        }
+        // 32-bit x86 has no instruction that reads the 64 bits at once.
+        // The caller of a narrow mask drops the high part, and the
+        // compiler drops the instructions for it.
+        #[cfg(target_arch = "x86")]
+        {
+            let high = _mm_cvtsi128_si32(_mm_srli_epi64::<32>(mv)) as u32;
+            moves[i] = _mm_cvtsi128_si32(mv) as u32 as u64 | (high as u64) << 32;
+        }
         let moved = _mm_srl_epi64(mv, _mm_cvtsi32_si128(1 << i));
         m = _mm_or_si128(_mm_xor_si128(m, mv), moved);
         mk = _mm_andnot_si128(mp, mk);
@@ -252,7 +266,7 @@ fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
 
 /// Returns the `moves` of the table for `mask`, made with carry-less
 /// multiplications, if this CPU has the instruction.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     use crate::arch::Clmul;
@@ -531,6 +545,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 
 /// A build for this target has no carry-less multiplication to use.
 #[cfg(not(any(
+    target_arch = "x86",
     target_arch = "x86_64",
     all(target_arch = "aarch64", target_feature = "aes"),
     all(

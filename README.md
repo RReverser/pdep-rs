@@ -158,7 +158,7 @@ that work as a small table:
 - `Mask::new` builds the table. This is most of the cost, so keep the `Mask`
   if the same mask is used again. A
   [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
-  makes it 2 to 3 times faster. x86-64 asks the CPU for `pclmulqdq` at run
+  makes it 2 to 3 times faster. x86 asks the CPU for `pclmulqdq` at run
   time. AArch64 needs `aes`, and RISC-V needs `zbc` or `zbkc`, enabled in
   the build. For `u8`, `Mask::new` reads the table from a fixed set of all
   256.
