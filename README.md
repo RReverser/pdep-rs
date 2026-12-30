@@ -163,14 +163,17 @@ A `Mask<T>` with a table is 7 times the size of `T` for 64 and 128 bits, and
 `T` larger, and `Mask::new` builds no table on CPUs that use the
 instructions.
 
-Rough cost of a 64-bit `pext` on one x86-64 server CPU, relative to the
-BMI2 instruction behind the run-time check:
+Cost of a 64-bit `extract` on one x86-64 server CPU, relative to the BMI2
+instruction behind the run-time check with a stored `Mask`. The lower number
+is for calls that don't depend on each other, the higher number for calls
+that each take the previous result:
 
 | | time |
 | --- | --- |
-| BMI2 instruction | 1× |
-| software, prepared mask | 4× to 6× |
-| software, new mask on every call | about 30× |
+| BMI2, stored `Mask` | 1× |
+| BMI2, `Mask::new` on every call | 1.5× to 2× |
+| software, stored `Mask` | 3× to 7× |
+| software, `Mask::new` on every call | 20× to 24× |
 
 ## Naming
 
