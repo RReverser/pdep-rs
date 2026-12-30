@@ -1,6 +1,6 @@
 //! Checks every entry point against a bit-by-bit reference implementation.
 
-use pdep::{Mask, ParallelBits};
+use pdep::{ConstMask, Mask};
 
 /// A xorshift generator: plenty for picking test inputs.
 struct Rng(u64);
@@ -59,35 +59,35 @@ macro_rules! tests {
             fn check(x: $T, mask: $T) {
                 let deposited = reference_pdep(x, mask);
                 let extracted = reference_pext(x, mask);
-                let prepared = Mask::<$T>::new(mask);
+                let at_run_time = Mask::new(mask);
+                let constant = ConstMask::new(mask);
+                // Prepared the way a constant is, but used at run time.
+                let converted = constant.to_mask();
 
-                assert_eq!(x.pdep(mask), deposited, "{x:#x}.pdep({mask:#x})");
-                assert_eq!(x.pext(mask), extracted, "{x:#x}.pext({mask:#x})");
+                for (name, prepared) in [("Mask", at_run_time), ("to_mask", converted)] {
+                    assert_eq!(
+                        prepared.deposit(x),
+                        deposited,
+                        "{name}: deposit({x:#x}) into {mask:#x}"
+                    );
+                    assert_eq!(
+                        prepared.extract(x),
+                        extracted,
+                        "{name}: extract({x:#x}) from {mask:#x}"
+                    );
+                    assert_eq!(prepared.get(), mask);
+                }
                 assert_eq!(
-                    prepared.deposit(x),
+                    constant.deposit(x),
                     deposited,
-                    "deposit({x:#x}) into {mask:#x}"
+                    "ConstMask: deposit({x:#x}) into {mask:#x}"
                 );
                 assert_eq!(
-                    prepared.extract(x),
+                    constant.extract(x),
                     extracted,
-                    "extract({x:#x}) from {mask:#x}"
+                    "ConstMask: extract({x:#x}) from {mask:#x}"
                 );
-                assert_eq!(
-                    prepared.deposit_const(x),
-                    deposited,
-                    "deposit_const({x:#x}) into {mask:#x}"
-                );
-                assert_eq!(
-                    prepared.extract_const(x),
-                    extracted,
-                    "extract_const({x:#x}) from {mask:#x}"
-                );
-                assert_eq!(Mask::from(mask).deposit(x), deposited);
-                assert_eq!(Mask::from(mask).extract(x), extracted);
-                assert_eq!(Mask::from(mask).deposit_const(x), deposited);
-                assert_eq!(Mask::from(mask).extract_const(x), extracted);
-                assert_eq!(prepared.get(), mask);
+                assert_eq!(constant.get(), mask);
             }
 
             #[test]
@@ -136,25 +136,29 @@ macro_rules! tests {
             fn round_trip() {
                 let mut rng = Rng(0xD1B5_4A32_D192_ED03 ^ u64::from($T::BITS));
                 for _ in 0..20_000 {
-                    let (x, mask) = (rng.wide() as $T, rng.mask() as $T);
-                    assert_eq!(x.pext(mask).pdep(mask), x & mask);
-                    let low = if mask == $T::MAX {
+                    let (x, bits) = (rng.wide() as $T, rng.mask() as $T);
+                    let mask = Mask::new(bits);
+                    assert_eq!(mask.deposit(mask.extract(x)), x & bits);
+                    let low = if bits == $T::MAX {
                         $T::MAX
                     } else {
-                        (1 << mask.count_ones()) - 1
+                        (1 << bits.count_ones()) - 1
                     };
-                    assert_eq!(x.pdep(mask).pext(mask), x & low);
+                    assert_eq!(mask.extract(mask.deposit(x)), x & low);
                 }
             }
 
             #[test]
             fn in_const_context() {
-                const MASK: Mask<$T> = Mask::<$T>::new($T::MAX / 5 * 3);
+                const BITS: $T = $T::MAX / 5 * 3;
+                const CONSTANT: ConstMask<$T> = ConstMask::new(BITS);
+                const MASK: Mask<$T> = CONSTANT.to_mask();
                 const VALUE: $T = $T::MAX / 7;
-                const DEPOSITED: $T = MASK.deposit_const(VALUE);
-                const EXTRACTED: $T = MASK.extract_const(VALUE);
-                assert_eq!(DEPOSITED, reference_pdep(VALUE, MASK.get()));
-                assert_eq!(EXTRACTED, reference_pext(VALUE, MASK.get()));
+                const DEPOSITED: $T = CONSTANT.deposit(VALUE);
+                const EXTRACTED: $T = CONSTANT.extract(VALUE);
+                assert_eq!(CONSTANT.get(), BITS);
+                assert_eq!(DEPOSITED, reference_pdep(VALUE, BITS));
+                assert_eq!(EXTRACTED, reference_pext(VALUE, BITS));
                 assert_eq!(MASK.deposit(VALUE), DEPOSITED);
                 assert_eq!(MASK.extract(VALUE), EXTRACTED);
             }
@@ -172,13 +176,15 @@ tests!(usize);
 #[test]
 fn every_u8() {
     for mask in 0..=u8::MAX {
-        let prepared = Mask::<u8>::new(mask);
+        // Compare with the wider types, which take other code paths.
+        let narrow = Mask::new(mask);
+        let wide = Mask::new(u64::from(mask));
+        let constant = ConstMask::new(mask);
         for x in 0..=u8::MAX {
-            // Compare with the wider types, which take other code paths.
-            assert_eq!(u32::from(x.pdep(mask)), u32::from(x).pdep(mask.into()));
-            assert_eq!(u64::from(x.pext(mask)), u64::from(x).pext(mask.into()));
-            assert_eq!(prepared.deposit(x), x.pdep(mask));
-            assert_eq!(prepared.extract(x), x.pext(mask));
+            assert_eq!(u64::from(narrow.deposit(x)), wide.deposit(x.into()));
+            assert_eq!(u64::from(narrow.extract(x)), wide.extract(x.into()));
+            assert_eq!(constant.deposit(x), narrow.deposit(x));
+            assert_eq!(constant.extract(x), narrow.extract(x));
         }
     }
 }
@@ -187,12 +193,20 @@ fn every_u8() {
 fn mask_is_a_value() {
     use std::collections::HashSet;
 
-    let mask = Mask::<u32>::new(0xF0F0);
-    assert_eq!(mask, Mask::from(0xF0F0));
-    assert_ne!(mask, Mask::from(0x0F0F));
+    let mask = Mask::new(0xF0F0_u32);
+    // However it was prepared.
+    let converted = ConstMask::new(0xF0F0_u32).to_mask();
+    assert_eq!(mask, converted);
+    assert_ne!(mask, Mask::new(0x0F0F));
     assert_eq!(format!("{mask:?}"), "Mask(61680)");
     assert_eq!(format!("{mask:x?}"), "Mask(f0f0)");
-    assert!(HashSet::from([mask]).contains(&Mask::from(0xF0F0)));
+    assert_eq!(format!("{converted:x?}"), "Mask(f0f0)");
+    assert!(HashSet::from([mask]).contains(&converted));
+
+    let constant = ConstMask::new(0xF0F0_u32);
+    assert_eq!(constant, ConstMask::new(0xF0F0));
+    assert_eq!(format!("{constant:x?}"), "ConstMask(f0f0)");
+    assert!(HashSet::from([constant]).contains(&ConstMask::new(0xF0F0)));
 }
 
 /// Whether this is an x86 CPU with BMI2 that isn't microcode, which on AMD

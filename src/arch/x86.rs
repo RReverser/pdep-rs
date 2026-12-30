@@ -1,70 +1,100 @@
 //! x86 where BMI2 has to be decided at run time: either the build does not
 //! require it, or the build may run on the AMD processors that have it only
-//! as slow microcode (everything before Zen 3). There a prepared mask is the
-//! software table, so that it is useful either way.
+//! as slow microcode (everything before Zen 3).
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
 #[path = "bmi2_raw.rs"]
 mod raw;
 
-const UNKNOWN: u8 = 0;
-const SOFTWARE: u8 = 1;
-const FAST: u8 = 2;
+/// Proof that this CPU has BMI2 and executes it natively. Only [`cpu`] and
+/// [`detect`] make one.
+#[derive(Clone, Copy)]
+pub struct Bmi2(());
 
-/// Whether to use the instructions on this CPU, once known.
+macro_rules! instructions {
+    ($($name:ident: $T:ty;)*) => {
+        impl Bmi2 {$(
+            #[inline(always)]
+            fn $name(self, x: $T, mask: $T) -> $T {
+                // SAFETY: a `Bmi2` exists only on a CPU found to have BMI2.
+                unsafe { raw::$name(x, mask) }
+            }
+        )*}
+    };
+}
+
+instructions! {
+    pdep32: u32;
+    pext32: u32;
+    pdep64: u64;
+    pext64: u64;
+}
+
+enum Cpu {
+    /// Not looked at yet.
+    Unknown,
+    Fast(Bmi2),
+    Slow,
+}
+
+const UNKNOWN: u8 = 0;
+const FAST: u8 = 1;
+const SLOW: u8 = 2;
+
+/// What [`detect`] found, once it has run.
 ///
 /// A relaxed load is an ordinary read of the byte; the atomic type only
 /// makes it sound to race with the store in [`detect`], which always stores
 /// the same value.
-static CHOICE: AtomicU8 = AtomicU8::new(UNKNOWN);
+static CPU: AtomicU8 = AtomicU8::new(UNKNOWN);
 
 #[inline(always)]
-fn choice() -> u8 {
-    CHOICE.load(Ordering::Relaxed)
+fn cpu() -> Cpu {
+    match CPU.load(Ordering::Relaxed) {
+        UNKNOWN => Cpu::Unknown,
+        FAST => Cpu::Fast(Bmi2(())),
+        _ => Cpu::Slow,
+    }
 }
 
-/// Whether this CPU has BMI2 and executes it natively.
-#[inline]
-fn fast() -> bool {
-    match choice() {
-        FAST => true,
-        UNKNOWN => detect(),
-        _ => false,
+/// [`cpu`], looking at the CPU if that hasn't happened yet.
+#[inline(always)]
+fn bmi2() -> Option<Bmi2> {
+    match cpu() {
+        Cpu::Unknown => detect(),
+        Cpu::Fast(bmi2) => Some(bmi2),
+        Cpu::Slow => None,
     }
 }
 
 #[cold]
 #[inline(never)]
-fn detect() -> bool {
-    let fast = fast_bmi2();
-    CHOICE.store(if fast { FAST } else { SOFTWARE }, Ordering::Relaxed);
-    fast
+fn detect() -> Option<Bmi2> {
+    let fast = has_fast_bmi2();
+    CPU.store(if fast { FAST } else { SLOW }, Ordering::Relaxed);
+    fast.then_some(Bmi2(()))
 }
 
 /// CPUID is not available inside an SGX enclave, so trust the build.
 #[cfg(target_env = "sgx")]
-fn fast_bmi2() -> bool {
+fn has_fast_bmi2() -> bool {
     cfg!(target_feature = "bmi2")
 }
 
 #[cfg(not(target_env = "sgx"))]
-fn fast_bmi2() -> bool {
+fn has_fast_bmi2() -> bool {
     #[cfg(target_arch = "x86")]
     use core::arch::x86::{__cpuid, __cpuid_count};
     #[cfg(target_arch = "x86_64")]
     use core::arch::x86_64::{__cpuid, __cpuid_count};
 
-    // SAFETY: every CPU Rust's x86 targets support has CPUID. (Newer
-    // compilers know that and don't need the `unsafe`.)
-    #[allow(unused_unsafe)]
-    let (vendor, version, extended) = unsafe {
-        let vendor = __cpuid(0);
-        if vendor.eax < 7 {
-            return false;
-        }
-        (vendor, __cpuid(1).eax, __cpuid_count(7, 0).ebx)
-    };
+    let vendor = __cpuid(0);
+    if vendor.eax < 7 {
+        return false;
+    }
+    let version = __cpuid(1).eax;
+    let extended = __cpuid_count(7, 0).ebx;
 
     if extended & 1 << 8 == 0 {
         return false;
@@ -86,123 +116,72 @@ fn fast_bmi2() -> bool {
 macro_rules! width {
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
-            use super::{FAST, UNKNOWN, choice, detect, fast, raw};
+            use super::{Bmi2, bmi2};
             use crate::soft::$w as soft;
 
-            pub type P = soft::Table;
-
-            #[inline]
-            pub const fn prep(mask: $T) -> P {
-                soft::prep(mask)
+            #[derive(Clone, Copy)]
+            pub enum P {
+                /// Made at run time on a CPU that has fast BMI2.
+                Hardware(Bmi2, $T),
+                /// Made at compile time, or on a CPU without fast BMI2.
+                Table(soft::Table),
             }
 
-            /// A CPU with fast BMI2 never looks at the table, and that
-            /// can't change while the program runs.
-            #[inline]
-            pub fn prep_runtime(mask: $T) -> P {
-                if fast() {
-                    soft::unprepared(mask)
-                } else {
-                    soft::prep_fast(mask)
+            // Everything is inlined, so that a mask made and used in one
+            // place needs no memory, and the compiler can see which kind it
+            // is. The only call is the one that looks at the CPU, which
+            // happens once.
+
+            #[inline(always)]
+            pub fn prep(mask: $T) -> P {
+                match bmi2() {
+                    Some(bmi2) => P::Hardware(bmi2, mask),
+                    None => P::Table(soft::prep_fast(mask)),
                 }
             }
 
             #[inline(always)]
+            pub const fn from_table(table: &soft::Table) -> P {
+                P::Table(*table)
+            }
+
+            #[inline(always)]
             pub const fn mask(p: &P) -> $T {
-                p.mask
+                match p {
+                    P::Hardware(_, mask) => *mask,
+                    P::Table(table) => table.mask,
+                }
             }
 
-            // The table may be the empty one from `prep_runtime`.
-
-            #[inline]
-            pub const fn soft_pdep(p: &P, x: $T) -> $T {
-                soft::pdep(&soft::prep(p.mask), x)
+            #[inline(always)]
+            fn hardware_pdep(bmi2: Bmi2, x: $T, mask: $T) -> $T {
+                bmi2.$pdep(x as $Via, mask as $Via) as $T
             }
 
-            #[inline]
-            pub const fn soft_pext(p: &P, x: $T) -> $T {
-                soft::pext(&soft::prep(p.mask), x)
+            #[inline(always)]
+            fn hardware_pext(bmi2: Bmi2, x: $T, mask: $T) -> $T {
+                bmi2.$pext(x as $Via, mask as $Via) as $T
             }
-
-            // Each operation inlines only what is worth having in every
-            // caller: the check, the instruction (a call to it, if the build
-            // doesn't have BMI2) and, for a prepared mask, the table. The
-            // rest is a call.
 
             #[inline(always)]
             pub fn pdep(p: &P, x: $T) -> $T {
-                match choice() {
-                    // SAFETY: `detect` found BMI2.
-                    FAST => unsafe { raw::$pdep(x as $Via, p.mask as $Via) as $T },
-                    UNKNOWN => undecided_pdep(p, x),
-                    _ => soft::pdep(p, x),
+                match p {
+                    P::Hardware(bmi2, mask) => hardware_pdep(*bmi2, x, *mask),
+                    P::Table(table) => match bmi2() {
+                        Some(bmi2) => hardware_pdep(bmi2, x, table.mask),
+                        None => soft::pdep(table, x),
+                    },
                 }
             }
 
             #[inline(always)]
             pub fn pext(p: &P, x: $T) -> $T {
-                match choice() {
-                    // SAFETY: `detect` found BMI2.
-                    FAST => unsafe { raw::$pext(x as $Via, p.mask as $Via) as $T },
-                    UNKNOWN => undecided_pext(p, x),
-                    _ => soft::pext(p, x),
-                }
-            }
-
-            #[cold]
-            #[inline(never)]
-            fn undecided_pdep(p: &P, x: $T) -> $T {
-                detect();
-                pdep(p, x)
-            }
-
-            #[cold]
-            #[inline(never)]
-            fn undecided_pext(p: &P, x: $T) -> $T {
-                detect();
-                pext(p, x)
-            }
-
-            #[inline(always)]
-            pub fn pdep_once(x: $T, mask: $T) -> $T {
-                if choice() == FAST {
-                    // SAFETY: `detect` found BMI2.
-                    unsafe { raw::$pdep(x as $Via, mask as $Via) as $T }
-                } else {
-                    other_pdep_once(x, mask)
-                }
-            }
-
-            #[inline(always)]
-            pub fn pext_once(x: $T, mask: $T) -> $T {
-                if choice() == FAST {
-                    // SAFETY: `detect` found BMI2.
-                    unsafe { raw::$pext(x as $Via, mask as $Via) as $T }
-                } else {
-                    other_pext_once(x, mask)
-                }
-            }
-
-            /// The CPU is not known to have fast BMI2: either that is yet to
-            /// be found out, or it doesn't.
-            #[inline(never)]
-            fn other_pdep_once(x: $T, mask: $T) -> $T {
-                if fast() {
-                    // SAFETY: `fast` found BMI2.
-                    unsafe { raw::$pdep(x as $Via, mask as $Via) as $T }
-                } else {
-                    soft::pdep(&soft::prep_fast(mask), x)
-                }
-            }
-
-            /// See [`other_pdep_once`].
-            #[inline(never)]
-            fn other_pext_once(x: $T, mask: $T) -> $T {
-                if fast() {
-                    // SAFETY: `fast` found BMI2.
-                    unsafe { raw::$pext(x as $Via, mask as $Via) as $T }
-                } else {
-                    soft::pext(&soft::prep_fast(mask), x)
+                match p {
+                    P::Hardware(bmi2, mask) => hardware_pext(*bmi2, x, *mask),
+                    P::Table(table) => match bmi2() {
+                        Some(bmi2) => hardware_pext(bmi2, x, table.mask),
+                        None => soft::pext(table, x),
+                    },
                 }
             }
         }

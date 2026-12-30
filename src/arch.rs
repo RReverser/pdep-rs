@@ -9,28 +9,18 @@ macro_rules! width {
             pub type P = soft::Table;
 
             #[inline]
-            pub const fn prep(mask: $T) -> P {
-                soft::prep(mask)
+            pub fn prep(mask: $T) -> P {
+                soft::prep_fast(mask)
             }
 
-            #[inline]
-            pub fn prep_runtime(mask: $T) -> P {
-                soft::prep_fast(mask)
+            #[inline(always)]
+            pub const fn from_table(table: &soft::Table) -> P {
+                *table
             }
 
             #[inline(always)]
             pub const fn mask(p: &P) -> $T {
                 p.mask
-            }
-
-            #[inline]
-            pub const fn soft_pdep(p: &P, x: $T) -> $T {
-                soft::pdep(p, x)
-            }
-
-            #[inline]
-            pub const fn soft_pext(p: &P, x: $T) -> $T {
-                soft::pext(p, x)
             }
 
             #[inline]
@@ -41,16 +31,6 @@ macro_rules! width {
             #[inline]
             pub fn pext(p: &P, x: $T) -> $T {
                 soft::pext(p, x)
-            }
-
-            #[inline]
-            pub fn pdep_once(x: $T, mask: $T) -> $T {
-                soft::pdep(&soft::prep_fast(mask), x)
-            }
-
-            #[inline]
-            pub fn pext_once(x: $T, mask: $T) -> $T {
-                soft::pext(&soft::prep_fast(mask), x)
             }
         }
     };

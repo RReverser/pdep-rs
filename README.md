@@ -41,16 +41,16 @@ Use cases:
 ## Example
 
 ```rust
-use pdep::{Mask, ParallelBits};
+use pdep::{ConstMask, Mask};
 
-// Extract gathers the bits selected by the mask into the low bits...
-assert_eq!(0xABCD_u16.pext(0x0FF0), 0xBC);
-// ...and deposit scatters low bits back out to the mask.
-assert_eq!(0xBC_u16.pdep(0x0FF0), 0x0BC0);
+// A mask made at run time.
+let middle = Mask::new(0x0FF0_u16);
+assert_eq!(middle.extract(0xABCD), 0xBC);
+assert_eq!(middle.deposit(0xBC), 0x0BC0);
 
-// A mask that is used more than once is better prepared up front.
-const EVEN_BITS: Mask<u64> = Mask::new(0x5555_5555_5555_5555);
-const ODD_BITS: Mask<u64> = Mask::new(0xAAAA_AAAA_AAAA_AAAA);
+// Masks prepared at compile time, used at run time.
+const EVEN_BITS: Mask<u64> = ConstMask::new(0x5555_5555_5555_5555_u64).to_mask();
+const ODD_BITS: Mask<u64> = ConstMask::new(0xAAAA_AAAA_AAAA_AAAA_u64).to_mask();
 
 /// Interleaves the bits of `x` and `y` (a Morton code).
 fn interleave(x: u32, y: u32) -> u64 {
@@ -58,16 +58,20 @@ fn interleave(x: u32, y: u32) -> u64 {
 }
 
 assert_eq!(interleave(0b0011, 0b0101), 0b0010_0111);
+
+// A result computed at compile time.
+const INTERLEAVED: u64 = ConstMask::new(0x5555_5555_5555_5555_u64).deposit(0b0011);
+assert_eq!(INTERLEAVED, 0b0101);
 ```
 
-- `ParallelBits`: `pdep` and `pext` methods for `u8`, `u16`, `u32`, `u64`,
-  `u128` and `usize`.
-- `Mask<T>`: a reusable prepared mask with `deposit` and `extract` methods.
-  `Mask::new` makes one in a constant, `Mask::from` at run time.
-- `deposit_const` and `extract_const`: `const fn` versions for compile-time
-  tables.
+- `Mask<T>`: a mask for run-time `deposit` and `extract`. `Mask::new` makes
+  one at run time.
+- `ConstMask<T>`: a mask for `const` code, with `const fn` `deposit` and
+  `extract`. `to_mask` turns one into a `Mask<T>` at compile time.
+- `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
 
-No dependencies, `no_std`.
+No dependencies, `no_std`, and no `unsafe` outside the calls to CPU
+instructions.
 
 ## Backends
 
@@ -125,8 +129,7 @@ rustflags = ["-C", "target-cpu=native"]
 - **Power10**: needs `--cfg pdep_power10` in `RUSTFLAGS` next to
   `-C target-cpu=pwr10`, because stable Rust hides PowerPC target features
   from crates. Nightly also accepts the `power10-vector` feature. Requires
-  Rust 1.101 for PowerPC inline assembly; the rest of the crate requires
-  1.85.
+  Rust 1.101 for PowerPC inline assembly.
 - **z17**: never run, because no available emulator has `BDEPG` and `BEXTG`.
   `BDEPG` and `BEXTG` pack bits at the high end of the word, so the crate
   adds the shift GCC adds for `__builtin_bitcompressg` and
@@ -138,26 +141,27 @@ rustflags = ["-C", "target-cpu=native"]
 ## Prepared masks
 
 On backends that always use the instructions, `Mask<T>` contains only the
-mask, and `MASK.extract(x)` is the same instruction as `x.pext(mask)`.
+mask, and `Mask::new` does nothing.
 
-On the software backend, `Mask<T>` is several times faster than a plain
-mask. The software method
-(compress and expand from
+The software method (compress and expand from
 [*Hacker's Delight*](https://en.wikipedia.org/wiki/Hacker%27s_Delight)) does
-most of its work on the mask alone, and `Mask` stores that work as a small
-table:
+most of its work on the mask alone. A `Mask` for the software backend stores
+that work as a small table:
 
-- `Mask::extract` and `Mask::deposit`: about 30 simple instructions for 64
-  bits, branch-free and data-independent. A constant mask gets its table
-  built into the code, without the steps that mask does not need.
-- `x.pext(mask)` and `x.pdep(mask)`: rebuild the table on every call, with a
+- `Mask::new` builds the table, with a
   [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
-  on targets that have one (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or `zbkc`
-  on RISC-V). Several times slower than a prepared mask.
+  on targets that have one (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or
+  `zbkc` on RISC-V). This is most of the cost, so keep the `Mask` if the same
+  mask is used again.
+- `ConstMask::to_mask` builds the table at compile time. The compiler then
+  also removes the steps that mask does not need.
+- `Mask::extract` and `Mask::deposit` apply the table: about 30 simple
+  instructions for 64 bits, branch-free and data-independent.
 
 A `Mask<T>` with a table is 7 times the size of `T` for 64 and 128 bits, and
-4 to 6 times for narrower types. On x86, `Mask::from` leaves the table empty on CPUs that
-use the instructions.
+4 to 6 times for narrower types. On x86 with the run-time check it is one
+`T` larger, and `Mask::new` builds no table on CPUs that use the
+instructions.
 
 Rough cost of a 64-bit `pext` on one x86-64 server CPU, relative to the
 BMI2 instruction behind the run-time check:
@@ -175,11 +179,10 @@ BMI2 instruction behind the run-time check:
 | `pdep`, `pext` | x86, PowerPC |
 | `bdep`, `bext` | Arm, IBM Z |
 | expand, compress | *Hacker's Delight* |
-| scatter, gather | some other libraries and papers |
-| [`deposit_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.deposit_bits), [`extract_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.extract_bits) | nightly Rust standard library |
+| `bit_expand`, `bit_compress` | C++ proposal P3104 |
+| [`deposit_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.deposit_bits), [`extract_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.extract_bits) | nightly Rust standard library ([tracking issue](https://github.com/rust-lang/rust/issues/149069)) |
 
-This crate uses the common x86 names for the integer methods, and `deposit`
-and `extract` on `Mask`.
+This crate uses `deposit` and `extract`, as the Rust standard library does.
 
 ## License
 

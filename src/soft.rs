@@ -117,17 +117,6 @@ macro_rules! width {
                 prep(mask)
             }
 
-            /// A table that must not be used, for where only the mask
-            /// will be.
-            #[inline(always)]
-            #[allow(dead_code)] // Only x86 needs it.
-            pub const fn unprepared(mask: $T) -> Table {
-                Table {
-                    mask,
-                    moves: [0; $steps],
-                }
-            }
-
             #[inline]
             pub const fn pext(table: &Table, x: $T) -> $T {
                 let mut x = x & table.mask;
