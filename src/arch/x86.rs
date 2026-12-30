@@ -28,6 +28,8 @@ pub struct Hardware(());
 /// slower than the shifts that it replaces. Every CPU with AVX2 is fast at
 /// it, and so are the small Intel cores with the SHA extensions and no
 /// AVX2. So one of the two is the test, although nothing here uses them.
+/// AMD's family 16h (Jaguar and Puma) has neither and is fast too, which
+/// only the run-time check can tell.
 ///
 /// Only [`Clmul::get`] makes one.
 #[derive(Clone, Copy, Debug)]
@@ -79,13 +81,21 @@ impl Clmul {
             use core::arch::x86_64::{__cpuid, __cpuid_count};
 
             // CPUID is not available inside an SGX enclave, so trust the
-            // build, which does not require the features. Elsewhere, bit 1
-            // of leaf 1 is PCLMULQDQ, and bits 5 and 29 of leaf 7 are AVX2
-            // and SHA.
-            let present = !cfg!(target_env = "sgx")
-                && __cpuid(0).eax >= 7
-                && __cpuid(1).ecx & 1 << 1 != 0
-                && __cpuid_count(7, 0).ebx & (1 << 5 | 1 << 29) != 0;
+            // build, which does not require the features.
+            let present = !cfg!(target_env = "sgx") && {
+                let vendor = __cpuid(0);
+                let version = __cpuid(1);
+                // "AuthenticAMD", with the base family 0xF and the extended
+                // family 7.
+                let family_16h = [vendor.ebx, vendor.edx, vendor.ecx]
+                    == [0x6874_7541, 0x6974_6E65, 0x444D_4163]
+                    && version.eax & 0x0FF0_0F00 == 0x0070_0F00;
+                // Bit 1 of leaf 1 is PCLMULQDQ, and bits 5 and 29 of leaf 7
+                // are AVX2 and SHA.
+                version.ecx & 1 << 1 != 0
+                    && (family_16h
+                        || vendor.eax >= 7 && __cpuid_count(7, 0).ebx & (1 << 5 | 1 << 29) != 0)
+            };
             CPU.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
             present.then_some(Clmul(()))
         }
