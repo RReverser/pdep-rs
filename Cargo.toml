@@ -1,6 +1,6 @@
 [package]
 name = "pdep"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 description = "Parallel bit deposit and extract (PDEP/PEXT, bit expand/compress) for every target: the CPU's instructions where they are fast, software elsewhere"
 license = "MIT"
