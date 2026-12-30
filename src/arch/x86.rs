@@ -144,8 +144,7 @@ mod bmi2 {
 }
 
 /// Defines the instructions that have a register of their width, each as
-/// the function `$intrinsic` of [`bmi2`]. The value is an `$X`, widened
-/// with zeros.
+/// the function `$intrinsic` of [`bmi2`], for a build that requires BMI2.
 #[cfg(target_feature = "bmi2")]
 macro_rules! instructions {
     ($($name:ident: $X:ty, $T:ty, $intrinsic:ident, $instruction:literal, $register:literal;)*) => {$(
@@ -160,17 +159,19 @@ macro_rules! instructions {
 /// Defines the instructions that have a register of their width, each
 /// written out.
 ///
-/// This is for a build that does not require BMI2. There, the compiler
-/// cannot put an intrinsic where the call is: it has to call a function
-/// that enables BMI2. An instruction that is written out has no such
-/// limit.
+/// This is for two cases:
+///
+/// - A build that does not require BMI2. There, the compiler cannot put an
+///   intrinsic where the call is: it has to call a function that enables
+///   BMI2. An instruction that is written out has no such limit.
+/// - A value narrower than the register, in every build. An intrinsic
+///   takes the value widened with zeros, which costs an instruction.
 ///
 /// The value is an `$X`, in a register of the width of `$T` as it is.
 /// If `$X` is narrower, the rest of the register can hold anything: both
 /// instructions read no bit of the value above the highest bit of the
 /// mask.
-#[cfg(not(target_feature = "bmi2"))]
-macro_rules! instructions {
+macro_rules! written_out {
     ($($name:ident: $X:ty, $T:ty, $intrinsic:ident, $instruction:literal, $register:literal;)*) => {$(
         #[inline(always)]
         pub fn $name(_: Hardware, x: $X, mask: $T) -> $T {
@@ -199,19 +200,19 @@ macro_rules! instructions {
     )*};
 }
 
-#[cfg(target_feature = "bmi2")]
-instructions! {
-    pdep8: u8, u32, pdep32, "pdep", ":e";
-    pext8: u8, u32, pext32, "pext", ":e";
+/// Without BMI2 in the build, every instruction is written out.
+#[cfg(not(target_feature = "bmi2"))]
+macro_rules! instructions {
+    ($($entries:tt)*) => {
+        written_out! { $($entries)* }
+    };
 }
 
-/// Defines the instructions for an 8-bit value, each written out, for a
-/// build that does not require BMI2.
+/// Defines the instructions for an 8-bit value, each written out.
 ///
 /// The compiler puts no 8-bit value in a register that it picks for a
 /// 32-bit instruction, so the value is in AL, and the instruction reads
-/// EAX. The rest of EAX can hold anything, as in `instructions!`.
-#[cfg(not(target_feature = "bmi2"))]
+/// EAX. The rest of EAX can hold anything, as in `written_out!`.
 macro_rules! byte_instructions {
     ($($name:ident: $instruction:literal;)*) => {$(
         #[inline(always)]
@@ -227,7 +228,7 @@ macro_rules! byte_instructions {
                     result = lateout(reg) result,
                     in("al") x,
                     mask = in(reg) mask,
-                    // Not `pure`, as in `instructions!`.
+                    // Not `pure`, as in `written_out!`.
                     options(nomem, nostack, preserves_flags),
                 );
             }
@@ -236,15 +237,17 @@ macro_rules! byte_instructions {
     )*};
 }
 
-#[cfg(not(target_feature = "bmi2"))]
 byte_instructions! {
     pdep8: "pdep";
     pext8: "pext";
 }
 
-instructions! {
+written_out! {
     pdep16: u16, u32, pdep32, "pdep", ":e";
     pext16: u16, u32, pext32, "pext", ":e";
+}
+
+instructions! {
     pdep32: u32, u32, pdep32, "pdep", ":e";
     pext32: u32, u32, pext32, "pext", ":e";
 }
