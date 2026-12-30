@@ -224,7 +224,7 @@ broadword!(
 /// general registers and back in every step.
 ///
 /// A mask narrower than 64 bits is passed with zeros above it.
-#[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
+#[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "pclmulqdq")]
 fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
@@ -250,13 +250,16 @@ fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
     moves
 }
 
-/// [`clmul_moves_in_vectors`] for callers without `#[target_feature]`.
-#[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
+/// Returns the `moves` of the table for `mask`, made with carry-less
+/// multiplications, if this CPU has the instruction.
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
-fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
-    // SAFETY: this function exists only in a build that enables the
-    // feature of `clmul_moves_in_vectors` for the whole crate.
-    unsafe { clmul_moves_in_vectors(mask) }
+fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
+    use crate::arch::Clmul;
+
+    // SAFETY: a `Clmul` exists only on a CPU with PCLMULQDQ, which is the
+    // feature of `clmul_moves_in_vectors`.
+    Clmul::get().map(|_: Clmul| unsafe { clmul_moves_in_vectors(mask) })
 }
 
 /// Returns the `moves` of the table for `mask`: `width!`'s `@moves` with
@@ -273,7 +276,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
 /// A mask narrower than 64 bits is passed with zeros above it.
 #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
 #[inline(always)]
-fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
+fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     let mut moves = [0; STEPS];
     let mut m = mask;
     let mut mk = !mask << 1;
@@ -305,7 +308,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
         m = (m ^ mv) | (mv >> (1 << i));
         i += 1;
     }
-    moves
+    Some(moves)
 }
 
 /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
@@ -445,14 +448,16 @@ macro_rules! width {
             width!(@prep $prep, $T);
 
             /// Like [`prep`], but not `const`, and so free to use a
-            /// carry-less multiplication.
+            /// carry-less multiplication if the CPU has one.
             #[cfg($clmul)]
             #[inline(always)]
             pub fn prep_fast(mask: $T) -> Table {
-                let moves = super::clmul_moves::<$steps>(mask.into());
-                Table {
-                    mask: mask as $Store,
-                    moves: moves.map(|mv| mv as $Store),
+                match super::clmul_moves::<$steps>(mask.into()) {
+                    Some(moves) => Table {
+                        mask: mask as $Store,
+                        moves: moves.map(|mv| mv as $Store),
+                    },
+                    None => prep(mask),
                 }
             }
 
@@ -517,8 +522,8 @@ macro_rules! width {
     any(target_feature = "zbc", target_feature = "zbkc")
 ))]
 #[inline(always)]
-fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
-    width!(@moves u64, u64, STEPS, mask, |x| clmul_prefix_xor(x))
+fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
+    Some(width!(@moves u64, u64, STEPS, mask, |x| clmul_prefix_xor(x)))
 }
 
 /// The integers that the tables for 8 and 16 bits keep each value in.
@@ -578,7 +583,7 @@ macro_rules! wide {
             computed,
             // Where `clmul_moves` exists.
             any(
-                all(target_arch = "x86_64", target_feature = "pclmulqdq"),
+                target_arch = "x86_64",
                 all(target_arch = "aarch64", target_feature = "aes"),
                 all(
                     target_arch = "riscv64",

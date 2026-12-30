@@ -20,6 +20,65 @@ use core::arch::x86_64::{_pdep_u32, _pdep_u64, _pext_u32, _pext_u64};
 #[derive(Clone, Copy, Debug)]
 pub struct Hardware(());
 
+/// Proof that this CPU has PCLMULQDQ, the carry-less multiplication. The
+/// software implementation makes its tables faster with it.
+///
+/// Only [`Clmul::get`] makes one.
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug)]
+pub struct Clmul(());
+
+#[cfg(target_arch = "x86_64")]
+impl Clmul {
+    /// Returns the proof. This build requires a CPU with PCLMULQDQ.
+    #[cfg(target_feature = "pclmulqdq")]
+    #[inline(always)]
+    pub fn get() -> Option<Self> {
+        Some(Self(()))
+    }
+
+    /// Returns the proof if this CPU has PCLMULQDQ. The first call asks
+    /// the CPU. Every later call reads and compares one byte.
+    #[cfg(not(target_feature = "pclmulqdq"))]
+    #[inline(always)]
+    pub fn get() -> Option<Self> {
+        use core::sync::atomic::{AtomicU8, Ordering};
+
+        /// [`CPU`] before [`detect`] has run.
+        const UNKNOWN: u8 = 0;
+        /// [`CPU`] on a CPU with PCLMULQDQ.
+        const PRESENT: u8 = 1;
+        /// [`CPU`] on any other CPU.
+        const ABSENT: u8 = 2;
+
+        /// What [`detect`] found, once it has run.
+        ///
+        /// A relaxed load is an ordinary read of the byte. The atomic type
+        /// only makes it sound to race with the store in [`detect`], which
+        /// always stores the same value.
+        static CPU: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+        /// Asks the CPU and remembers the answer in [`CPU`].
+        #[cold]
+        #[inline(never)]
+        fn detect() -> Option<Clmul> {
+            // CPUID is not available inside an SGX enclave, so trust the
+            // build, which does not require PCLMULQDQ. Elsewhere, bit 1 is
+            // PCLMULQDQ.
+            let present =
+                !cfg!(target_env = "sgx") && core::arch::x86_64::__cpuid(1).ecx & 1 << 1 != 0;
+            CPU.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
+            present.then_some(Clmul(()))
+        }
+
+        match CPU.load(Ordering::Relaxed) {
+            PRESENT => Some(Self(())),
+            ABSENT => None,
+            _ => detect(),
+        }
+    }
+}
+
 /// The instructions, in functions that enable BMI2 for themselves. Calling
 /// one is safe from code that has BMI2 and `unsafe` from code that does
 /// not.
