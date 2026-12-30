@@ -59,9 +59,7 @@ mod bmi2 {
     #[target_feature(enable = "bmi2")]
     pub fn pdep64(x: u64, mask: u64) -> u64 {
         let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
-        // The low half of the mask can use up all 32 low bits of `x`, so
-        // shift as `u64`.
-        let x_hi = (x >> mask_lo.count_ones()) as u32;
+        let x_hi = crate::soft::w64::high_half(x, mask_lo.count_ones());
         u64::from(_pdep_u32(x as u32, mask_lo)) | u64::from(_pdep_u32(x_hi, mask_hi)) << 32
     }
 
@@ -74,7 +72,7 @@ mod bmi2 {
         let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
         let lo = _pext_u32(x as u32, mask_lo);
         let hi = _pext_u32((x >> 32) as u32, mask_hi);
-        u64::from(lo) | u64::from(hi) << mask_lo.count_ones()
+        crate::soft::w64::join(lo, hi, mask_lo.count_ones())
     }
 }
 

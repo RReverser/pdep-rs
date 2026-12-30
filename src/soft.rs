@@ -216,30 +216,6 @@ broadword!(
     byte_popcounts
 );
 
-/// [`nth_one`](w64::nth_one) for 64 bits on a target with narrower
-/// registers, where a 64-bit multiplication is several instructions: the
-/// count of the low half says which half holds the bit, and the 32-bit
-/// select finds the bit there.
-#[cfg(not(any(
-    target_pointer_width = "64",
-    target_arch = "x86_64",
-    target_arch = "aarch64",
-    target_arch = "wasm32"
-)))]
-#[inline]
-pub fn nth_one_u64(x: u64, n: u32) -> u32 {
-    let low = x as u32;
-    let in_low = low.count_ones();
-    // A select, as in `nth_one_u16`.
-    let (half, n, start) = if n < in_low {
-        (low, n, 0)
-    } else {
-        ((x >> 32) as u32, n - in_low, 32)
-    };
-    // 32 for "no such bit" in the high half becomes 64.
-    start + nth_one_u32(half, n)
-}
-
 /// Returns the `moves` of the table for `mask`: `width!`'s `@moves`,
 /// done in vector registers with one carry-less multiplication a step.
 ///
@@ -614,80 +590,171 @@ macro_rules! wide {
 }
 
 wide!(w32, u32, 5, nth_one_u32);
+#[cfg(any(
+    target_pointer_width = "64",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+))]
 wide!(w64, u64, 6, nth_one_u64);
 
-/// The software implementation for `u128`: [`w64`] on each half of the
-/// mask. The [module above](self) lists the items.
+/// Defines the module `$w` for the integer `$T`, with the module `$half`
+/// for the integer `$Half` on each half of the mask. The
+/// [module above](self) lists the items.
+///
+/// This is for an integer wider than a register. Every step of a table for
+/// the whole integer would work on two registers. Two tables for the halves
+/// do the same number of steps and are much shorter to make.
 ///
 /// The halves are connected in one way only. The low half of the mask takes
 /// as many of the low bits of the compact value as it has set bits. The
 /// high half takes the bits after those.
-pub mod w128 {
-    use super::w64;
+macro_rules! halves {
+    ($w:ident, $T:ty, $half:ident, $Half:ty) => {
+        /// The software implementation for one width, made of two halves.
+        /// The [module above](super) lists the items.
+        pub mod $w {
+            use super::$half;
 
-    /// The integer of this width.
-    pub type Int = u128;
+            /// The integer of this width.
+            pub type Int = $T;
 
-    /// A mask with the work on it done.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-    pub struct Table {
-        lo: w64::Table,
-        hi: w64::Table,
-    }
+            /// The width of a half.
+            const HALF: u32 = <$Half>::BITS;
 
-    /// Makes the table for `mask`.
-    #[inline]
-    pub const fn prep(mask: u128) -> Table {
-        Table {
-            lo: w64::prep(mask as u64),
-            hi: w64::prep((mask >> 64) as u64),
+            /// A mask with the work on it done.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+            pub struct Table {
+                lo: $half::Table,
+                hi: $half::Table,
+                /// The number of set bits of the low half of the mask:
+                /// where the bits of the high half start in the compact
+                /// value.
+                lo_ones: u32,
+            }
+
+            /// Puts the tables of the two halves together.
+            #[inline(always)]
+            const fn table(lo: $half::Table, hi: $half::Table) -> Table {
+                Table {
+                    lo,
+                    hi,
+                    lo_ones: $half::mask(&lo).count_ones(),
+                }
+            }
+
+            /// Returns `lo | hi << count`, for a `count` of at most the
+            /// width of a half.
+            ///
+            /// A shift of the whole integer by any count is several
+            /// instructions more than these two shifts of a half.
+            #[inline(always)]
+            pub const fn join(lo: $Half, hi: $Half, count: u32) -> $T {
+                debug_assert!(count <= HALF);
+                // A wrapping shift takes the count modulo the width, so
+                // each shift needs one count handled apart: the one that
+                // would shift by the whole width.
+                let low = lo
+                    | if count < HALF {
+                        hi.wrapping_shl(count)
+                    } else {
+                        0
+                    };
+                let high = if count > 0 {
+                    hi.wrapping_shr(count.wrapping_neg())
+                } else {
+                    0
+                };
+                low as $T | (high as $T) << HALF
+            }
+
+            /// Returns the low half of `x >> count`, for a `count` of at
+            /// most the width of a half. This undoes [`join`] for the high
+            /// half.
+            #[inline(always)]
+            pub const fn high_half(x: $T, count: u32) -> $Half {
+                debug_assert!(count <= HALF);
+                let (lo, hi) = (x as $Half, (x >> HALF) as $Half);
+                // As in `join`.
+                let from_lo = if count < HALF {
+                    lo.wrapping_shr(count)
+                } else {
+                    0
+                };
+                let from_hi = if count > 0 {
+                    hi.wrapping_shl(count.wrapping_neg())
+                } else {
+                    0
+                };
+                from_lo | from_hi
+            }
+
+            /// Makes the table for `mask`.
+            #[inline]
+            pub const fn prep(mask: $T) -> Table {
+                table(
+                    $half::prep(mask as $Half),
+                    $half::prep((mask >> HALF) as $Half),
+                )
+            }
+
+            /// Like [`prep`], but not `const`, and so free to use a
+            /// carry-less multiplication where the build has one.
+            #[inline(always)]
+            pub fn prep_fast(mask: $T) -> Table {
+                table(
+                    $half::prep_fast(mask as $Half),
+                    $half::prep_fast((mask >> HALF) as $Half),
+                )
+            }
+
+            /// Returns the mask that `table` was made from.
+            #[inline(always)]
+            pub const fn mask(table: &Table) -> $T {
+                $half::mask(&table.lo) as $T | ($half::mask(&table.hi) as $T) << HALF
+            }
+
+            /// Moves the bits of `x` under the mask to the low bits.
+            #[inline]
+            pub const fn pext(table: &Table, x: $T) -> $T {
+                let lo = $half::pext(&table.lo, x as $Half);
+                let hi = $half::pext(&table.hi, (x >> HALF) as $Half);
+                join(lo, hi, table.lo_ones)
+            }
+
+            /// Moves the low bits of `x` to the set bits of the mask.
+            #[inline]
+            pub const fn pdep(table: &Table, x: $T) -> $T {
+                let lo = $half::pdep(&table.lo, x as $Half);
+                let hi = $half::pdep(&table.hi, high_half(x, table.lo_ones));
+                lo as $T | (hi as $T) << HALF
+            }
+
+            /// Returns the position of the `n`th set bit of `x`, counting
+            /// from zero, or the width if `x` has `n` or fewer set bits.
+            #[inline]
+            pub fn nth_one(x: $T, n: u32) -> u32 {
+                let lo = x as $Half;
+                let in_lo = lo.count_ones();
+                // A select, as in `nth_one_u16`.
+                let (half, n, start) = if n < in_lo {
+                    (lo, n, 0)
+                } else {
+                    ((x >> HALF) as $Half, n - in_lo, HALF)
+                };
+                // The width of a half for "no such bit" in the high half
+                // becomes the whole width.
+                start + $half::nth_one(half, n)
+            }
         }
-    }
-
-    /// Like [`prep`], but not `const`, and so free to use a carry-less
-    /// multiplication where the build has one.
-    #[inline(always)]
-    pub fn prep_fast(mask: u128) -> Table {
-        Table {
-            lo: w64::prep_fast(mask as u64),
-            hi: w64::prep_fast((mask >> 64) as u64),
-        }
-    }
-
-    /// Returns the mask that `table` was made from.
-    #[inline(always)]
-    pub const fn mask(table: &Table) -> u128 {
-        w64::mask(&table.lo) as u128 | (w64::mask(&table.hi) as u128) << 64
-    }
-
-    /// Moves the bits of `x` under the mask to the low bits.
-    #[inline]
-    pub const fn pext(table: &Table, x: u128) -> u128 {
-        let lo = w64::pext(&table.lo, x as u64);
-        let hi = w64::pext(&table.hi, (x >> 64) as u64);
-        lo as u128 | (hi as u128) << w64::mask(&table.lo).count_ones()
-    }
-
-    /// Moves the low bits of `x` to the set bits of the mask.
-    #[inline]
-    pub const fn pdep(table: &Table, x: u128) -> u128 {
-        let x_hi = (x >> w64::mask(&table.lo).count_ones()) as u64;
-        let lo = w64::pdep(&table.lo, x as u64);
-        let hi = w64::pdep(&table.hi, x_hi);
-        lo as u128 | (hi as u128) << 64
-    }
-
-    /// Returns the position of the `n`th set bit of `x`, counting from
-    /// zero, or 128 if `x` has `n` or fewer set bits.
-    #[inline]
-    pub fn nth_one(x: u128, n: u32) -> u32 {
-        let (lo, hi) = (x as u64, (x >> 64) as u64);
-        let in_lo = lo.count_ones();
-        if n < in_lo {
-            w64::nth_one(lo, n)
-        } else {
-            // 64 for "no such bit" in the high half becomes 128.
-            64 + w64::nth_one(hi, n - in_lo)
-        }
-    }
+    };
 }
+
+#[cfg(not(any(
+    target_pointer_width = "64",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+)))]
+halves!(w64, u64, w32, u32);
+halves!(w128, u128, w64, u64);

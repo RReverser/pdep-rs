@@ -137,7 +137,7 @@ mod soft;
 #[allow(unreachable_code)]
 fn pdep128(hardware: arch::Hardware, x: u128, mask: u128) -> u128 {
     let (mask_lo, mask_hi) = (mask as u64, (mask >> 64) as u64);
-    let x_hi = (x >> mask_lo.count_ones()) as u64;
+    let x_hi = soft::w128::high_half(x, mask_lo.count_ones());
     let lo = arch::pdep64(hardware, x as u64, mask_lo);
     let hi = arch::pdep64(hardware, x_hi, mask_hi);
     lo as u128 | (hi as u128) << 64
@@ -155,7 +155,7 @@ fn pext128(hardware: arch::Hardware, x: u128, mask: u128) -> u128 {
     let (mask_lo, mask_hi) = (mask as u64, (mask >> 64) as u64);
     let lo = arch::pext64(hardware, x as u64, mask_lo);
     let hi = arch::pext64(hardware, (x >> 64) as u64, mask_hi);
-    lo as u128 | (hi as u128) << mask_lo.count_ones()
+    soft::w128::join(lo, hi, mask_lo.count_ones())
 }
 
 /// Defines `$name`: the position of the `n`th set bit of an `$T`, with the
