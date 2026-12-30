@@ -690,7 +690,6 @@ macro_rules! halves {
         /// The [module above](super) lists the items.
         pub mod $w {
             use super::$half;
-            use core::hint::select_unpredictable;
 
             /// The integer of this width.
             pub type Int = $T;
@@ -794,8 +793,16 @@ macro_rules! halves {
 
             /// Returns the position of the `n`th set bit of `x`, counting
             /// from zero, or the width if `x` has `n` or fewer set bits.
+            // Not for RISC-V without Zicond, which has no instruction to
+            // select with.
+            #[cfg(not(all(
+                any(target_arch = "riscv32", target_arch = "riscv64"),
+                not(target_feature = "zicond")
+            )))]
             #[inline]
             pub fn nth_one(x: $T, n: u32) -> u32 {
+                use core::hint::select_unpredictable;
+
                 let lo = x as $Half;
                 let in_lo = lo.count_ones();
                 // Which half it is depends on the data, and a branch on it
@@ -807,6 +814,28 @@ macro_rules! halves {
                 // The width of a half for "no such bit" in the high half
                 // becomes the whole width.
                 select_unpredictable(is_lo, 0, HALF) + $half::nth_one(half, n)
+            }
+
+            /// Returns the position of the `n`th set bit of `x`, counting
+            /// from zero, or the width if `x` has `n` or fewer set bits.
+            // RISC-V without Zicond has to branch on which half holds the
+            // bit. A branch to the work on one half is shorter than a
+            // branch that only picks the half.
+            #[cfg(all(
+                any(target_arch = "riscv32", target_arch = "riscv64"),
+                not(target_feature = "zicond")
+            ))]
+            #[inline]
+            pub fn nth_one(x: $T, n: u32) -> u32 {
+                let lo = x as $Half;
+                let in_lo = lo.count_ones();
+                if n < in_lo {
+                    $half::nth_one(lo, n)
+                } else {
+                    // The width of a half for "no such bit" in the high
+                    // half becomes the whole width.
+                    HALF + $half::nth_one((x >> HALF) as $Half, n - in_lo)
+                }
             }
         }
     };
