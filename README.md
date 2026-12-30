@@ -155,32 +155,46 @@ The software method (compress and expand from
 most of its work on the mask alone. A `Mask` for the software backend stores
 that work as a small table:
 
-- `Mask::new` builds the table, with a
+- `Mask::new` builds the table. This is most of the cost, so keep the `Mask`
+  if the same mask is used again. A
   [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
-  on targets that have one (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or
-  `zbkc` on RISC-V). This is most of the cost, so keep the `Mask` if the same
-  mask is used again.
+  makes it 2 to 3 times faster. x86-64 asks the CPU for `pclmulqdq` at run
+  time. AArch64 needs `aes`, and RISC-V needs `zbc` or `zbkc`, enabled in
+  the build. For `u8`, `Mask::new` reads the table from a fixed set of all
+  256.
 - `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple
   instructions for 64 bits, branch-free and data-independent.
 
-A `Mask<T>` with a table is 7 times the size of `T` for 64 and 128 bits, and
-4 to 6 times for narrower types. On x86 with the run-time check it is one
-`T` larger, and `Mask::new` builds no table on CPUs that use the
+A `Mask<T>` with a table is 4 to 8 times the size of `T`. On Arm, a
+`Mask<u8>` is 16 bytes and a `Mask<u16>` is 20 bytes: a table of 32-bit
+values is faster there. On x86 with the run-time check, a `Mask<T>` is up to
+one `T` larger, and `Mask::new` builds no table on CPUs that use the
 instructions.
 
-Cost of a 64-bit `extract` on one x86-64 server CPU, relative to the BMI2
-instruction behind the run-time check with a stored `Mask`. The lower number
-is for calls that don't depend on each other, the higher number for calls
-that each take the previous result:
+## Cost
 
-| | time |
-| --- | --- |
-| BMI2, stored `Mask` | 1× |
-| BMI2, `Mask::new` on every call | 1.5× to 2× |
-| software, stored `Mask` | 3× to 7× |
-| software, `Mask::new` on every call | 20× to 24× |
+Cost of 64-bit calls in CPU cycles per call. The numbers come from models of
+the CPUs, not from measurements: [uiCA](https://uica.uops.info/) for Intel
+Skylake, and [gem5](https://www.gem5.org/) for Arm Neoverse V2 with the
+latencies that Arm publishes.
+
+The first number is for calls that don't depend on each other. The second
+number is for calls that each take the previous result as their value, or as
+their mask in the rows with `Mask::new`.
+
+| | Skylake | Neoverse V2 |
+| --- | --- | --- |
+| instruction: `extract` | 1.5, 3 | 4, 7 |
+| instruction: `nth_one` | 2.5, 7 | 5, 11 |
+| software: `extract` with a stored `Mask` | 9, 20 | 9, 17 |
+| software: `nth_one` | 15, 32 | 8, 21 |
+| software: `Mask::new` and `extract`, carry-less multiplication | 28, 65 | 16, 32 |
+| software: `Mask::new` and `extract`, no carry-less multiplication | 74, 104 | 27, 45 |
+
+The Skylake row with a carry-less multiplication is for a build that
+requires `pclmulqdq`. With the run-time check, the first number is 30.
 
 ## The n-th 1 bit
 
@@ -199,16 +213,6 @@ is new on every call, so a `Mask` would build a table to place one bit.
   byte;
 - 32 bits and more: a
   [broadword select](https://vigna.di.unimi.it/ftp/papers/Broadword.pdf).
-
-Cost of 64-bit software calls that don't depend on each other, in CPU cycles
-per call. The numbers come from a model of Intel Skylake
-([uiCA](https://uica.uops.info/)), not from a measurement:
-
-| | cycles |
-| --- | --- |
-| `nth_one` | 15 |
-| `extract` with a stored `Mask` | 9 |
-| `Mask::new` and `extract` | 42 to 72 |
 
 ## Naming
 
