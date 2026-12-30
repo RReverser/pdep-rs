@@ -205,7 +205,7 @@ instructions! {
 #[inline(always)]
 pub fn pdep64(hardware: Hardware, x: u64, mask: u64) -> u64 {
     let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
-    let x_hi = crate::soft::w64::high_half(x, mask_lo.count_ones());
+    let x_hi = crate::soft::w64::high_half(x, count_ones32(hardware, mask_lo));
     u64::from(pdep32(hardware, x as u32, mask_lo))
         | u64::from(pdep32(hardware, x_hi, mask_hi)) << 32
 }
@@ -218,7 +218,91 @@ pub fn pext64(hardware: Hardware, x: u64, mask: u64) -> u64 {
     let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
     let lo = pext32(hardware, x as u32, mask_lo);
     let hi = pext32(hardware, (x >> 32) as u32, mask_hi);
-    crate::soft::w64::join(lo, hi, mask_lo.count_ones())
+    crate::soft::w64::join(lo, hi, count_ones32(hardware, mask_lo))
+}
+
+/// Defines the counts of set bits for a build that requires POPCNT, or
+/// that has a `Hardware` without asking the CPU: the compiler's own.
+#[cfg(any(
+    target_feature = "popcnt",
+    all(
+        target_feature = "bmi2",
+        any(
+            target_feature = "vaes",
+            target_feature = "vpclmulqdq",
+            target_feature = "avx512f"
+        )
+    )
+))]
+macro_rules! counts {
+    ($($name:ident: $T:ty, $register:literal;)*) => {$(
+        /// Returns the number of set bits of `x`.
+        #[inline(always)]
+        pub fn $name(_: Hardware, x: $T) -> u32 {
+            x.count_ones()
+        }
+    )*};
+}
+
+/// Defines the counts of set bits with POPCNT written out.
+///
+/// This is for a build that does not require POPCNT. There, the compiler
+/// counts with a dozen instructions, on every call that puts two halves
+/// together.
+#[cfg(not(any(
+    target_feature = "popcnt",
+    all(
+        target_feature = "bmi2",
+        any(
+            target_feature = "vaes",
+            target_feature = "vpclmulqdq",
+            target_feature = "avx512f"
+        )
+    )
+)))]
+macro_rules! counts {
+    ($($name:ident: $T:ty, $register:literal;)*) => {$(
+        /// Returns the number of set bits of `x`.
+        #[inline(always)]
+        pub fn $name(_: Hardware, x: $T) -> u32 {
+            let count: $T;
+            // SAFETY: a `Hardware` exists here only on a CPU found to
+            // have POPCNT; the instruction only reads and writes the
+            // registers and the flags.
+            unsafe {
+                core::arch::asm!(
+                    // Many Intel CPUs make POPCNT wait for the old value
+                    // of the register that it writes. A register that was
+                    // just cleared is ready at once.
+                    "xor {count:e}, {count:e}",
+                    concat!("popcnt {count", $register, "}, {x", $register, "}"),
+                    count = out(reg) count,
+                    x = in(reg) x,
+                    options(pure, nomem, nostack),
+                );
+            }
+            count as u32
+        }
+    )*};
+}
+
+// Only 32-bit x86 puts halves of 32 bits together.
+#[cfg(target_arch = "x86")]
+counts! {
+    count_ones32: u32, ":e";
+}
+
+#[cfg(target_arch = "x86_64")]
+counts! {
+    count_ones64: u64, "";
+}
+
+/// Returns the number of set bits of `x`. 32-bit x86 counts one half at a
+/// time.
+#[cfg(target_arch = "x86")]
+#[inline(always)]
+pub fn count_ones64(hardware: Hardware, x: u64) -> u32 {
+    count_ones32(hardware, x as u32) + count_ones32(hardware, (x >> 32) as u32)
 }
 
 // AMD has VAES, VPCLMULQDQ and AVX-512 only since Zen 3 or later, which is
@@ -297,11 +381,12 @@ mod detect {
     /// CPUID is not available inside an SGX enclave, so trust the build.
     #[cfg(target_env = "sgx")]
     fn has_fast_bmi2() -> bool {
-        cfg!(target_feature = "bmi2")
+        cfg!(all(target_feature = "bmi2", target_feature = "popcnt"))
     }
 
-    /// Asks CPUID whether the CPU has BMI2, and whether it is one of those
-    /// that have it as microcode.
+    /// Asks CPUID whether the CPU has BMI2 and POPCNT, and whether it is
+    /// one of those that have BMI2 as microcode. Every CPU with BMI2 has
+    /// POPCNT; the check is what lets a `Hardware` stand for both.
     #[cfg(not(target_env = "sgx"))]
     fn has_fast_bmi2() -> bool {
         #[cfg(target_arch = "x86")]
@@ -313,11 +398,12 @@ mod detect {
         if vendor.eax < 7 {
             return false;
         }
-        let version = __cpuid(1).eax;
+        let features = __cpuid(1);
+        let version = features.eax;
         let extended = __cpuid_count(7, 0).ebx;
 
-        // Bit 8 is BMI2.
-        if extended & 1 << 8 == 0 {
+        // Bit 8 of leaf 7 is BMI2, and bit 23 of leaf 1 is POPCNT.
+        if extended & 1 << 8 == 0 || features.ecx & 1 << 23 == 0 {
             return false;
         }
 

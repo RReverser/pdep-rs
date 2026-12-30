@@ -128,6 +128,21 @@ mod soft;
 
 use core::hint::select_unpredictable;
 
+/// Returns the number of set bits of `x`, on a CPU with the instructions.
+/// x86 has its own, because a build may not require the instruction for
+/// it.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use arch::count_ones64;
+
+/// Returns the number of set bits of `x`, on a CPU with the instructions.
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+// As in `pdep128`.
+#[allow(unreachable_code)]
+fn count_ones64(_: arch::Hardware, x: u64) -> u32 {
+    x.count_ones()
+}
+
 /// Deposit for `u128`, with the 64-bit instruction on each half of the
 /// mask.
 ///
@@ -139,7 +154,7 @@ use core::hint::select_unpredictable;
 #[allow(unreachable_code)]
 fn pdep128(hardware: arch::Hardware, x: u128, mask: u128) -> u128 {
     let (mask_lo, mask_hi) = (mask as u64, (mask >> 64) as u64);
-    let x_hi = soft::w128::high_half(x, mask_lo.count_ones());
+    let x_hi = soft::w128::high_half(x, count_ones64(hardware, mask_lo));
     let lo = arch::pdep64(hardware, x as u64, mask_lo);
     let hi = arch::pdep64(hardware, x_hi, mask_hi);
     lo as u128 | (hi as u128) << 64
@@ -157,7 +172,7 @@ fn pext128(hardware: arch::Hardware, x: u128, mask: u128) -> u128 {
     let (mask_lo, mask_hi) = (mask as u64, (mask >> 64) as u64);
     let lo = arch::pext64(hardware, x as u64, mask_lo);
     let hi = arch::pext64(hardware, (x >> 64) as u64, mask_hi);
-    soft::w128::join(lo, hi, mask_lo.count_ones())
+    soft::w128::join(lo, hi, count_ones64(hardware, mask_lo))
 }
 
 /// Defines `$name`: the position of the `n`th set bit of an `$T`, with the
@@ -182,13 +197,13 @@ macro_rules! nth_one_by_deposit {
 /// `$nth_one` on the half of `x` that holds the bit. The count of the low
 /// half says which half that is.
 macro_rules! nth_one_by_halves {
-    ($name:ident, $T:ty, $Half:ty, $nth_one:path) => {
+    ($name:ident, $T:ty, $Half:ty, $nth_one:path, $count_ones:path) => {
         #[inline(always)]
         // As in `pdep128`.
         #[allow(unreachable_code)]
         fn $name(hardware: arch::Hardware, x: $T, n: u32) -> u32 {
             let lo = x as $Half;
-            let in_lo = lo.count_ones();
+            let in_lo = $count_ones(hardware, lo);
             // Which half it is depends on the data, and a branch on it
             // would often be predicted wrong.
             let is_lo = n < in_lo;
@@ -206,8 +221,8 @@ nth_one_by_deposit!(nth_one32, u32, arch::pdep32);
 #[cfg(not(target_arch = "x86"))]
 nth_one_by_deposit!(nth_one64, u64, arch::pdep64);
 #[cfg(target_arch = "x86")]
-nth_one_by_halves!(nth_one64, u64, u32, nth_one32);
-nth_one_by_halves!(nth_one128, u128, u64, nth_one64);
+nth_one_by_halves!(nth_one64, u64, u32, nth_one32, arch::count_ones32);
+nth_one_by_halves!(nth_one128, u128, u64, nth_one64, count_ones64);
 
 /// What [`Word`] is made of. Other crates cannot name these items, so they
 /// can neither implement `Word` nor use what is in here.
