@@ -3,6 +3,68 @@
 Parallel bit deposit and extract (PDEP and PEXT) for every Rust target, as a
 single instruction wherever the CPU has a fast one.
 
+## What they do
+
+Both take a value and a mask, and the mask marks some bit positions.
+
+**Extract** (`pext`) picks the bits of the value at the marked positions and
+packs them together at the bottom, keeping their order. The bits at unmarked
+positions are dropped.
+
+```text
+           7   6   5   4   3   2   1   0
+         ┌───┬───┬───┬───┬───┬───┬───┬───┐
+value    │ a │ b │ c │ d │ e │ f │ g │ h │
+         ├───┼───┼───┼───┼───┼───┼───┼───┤
+mask     │ 0 │ 1 │ 1 │ 0 │ 1 │ 0 │ 0 │ 1 │
+         └───┴───┴───┴───┴───┴───┴───┴───┘
+               │   │       │           │
+               │   │       └───────┐   │
+               │   └───────────┐   │   │
+               └───────────┐   │   │   │
+                           ▼   ▼   ▼   ▼
+         ┌───┬───┬───┬───┬───┬───┬───┬───┐
+result   │ 0 │ 0 │ 0 │ 0 │ b │ c │ e │ h │
+         └───┴───┴───┴───┴───┴───┴───┴───┘
+```
+
+**Deposit** (`pdep`) is the way back: it takes bits from the bottom of the
+value, as many as there are marked positions, and spreads them out to those
+positions, keeping their order. The unmarked positions get zeros, and the
+rest of the value is dropped.
+
+```text
+           7   6   5   4   3   2   1   0
+         ┌───┬───┬───┬───┬───┬───┬───┬───┐
+value    │ a │ b │ c │ d │ e │ f │ g │ h │
+         └───┴───┴───┴───┴───┴───┴───┴───┘
+                           │   │   │   │
+               ┌───────────┘   │   │   │
+               │   ┌───────────┘   │   │
+               │   │       ┌───────┘   │
+               ▼   ▼       ▼           ▼
+         ┌───┬───┬───┬───┬───┬───┬───┬───┐
+result   │ 0 │ e │ f │ 0 │ g │ 0 │ 0 │ h │
+         ├───┼───┼───┼───┼───┼───┼───┼───┤
+mask     │ 0 │ 1 │ 1 │ 0 │ 1 │ 0 │ 0 │ 1 │
+         └───┴───┴───┴───┴───┴───┴───┴───┘
+```
+
+With a mask of one contiguous run, these are the familiar "shift and mask"
+for reading and writing a bit field. The point is that the marked positions
+can be anywhere, and the cost stays the same. Some things that makes cheap:
+
+- reading or writing a field that is split into several pieces, or several
+  fields at once;
+- interleaving the bits of coordinates into a Morton code, and separating
+  them again;
+- turning the squares a chess piece can be blocked on into a dense table
+  index;
+- finding the n-th set bit of a word: deposit `1 << n` into the word, and
+  count the trailing zeros of the result.
+
+## Usage
+
 ```rust
 use pdep::{Mask, ParallelBits};
 
