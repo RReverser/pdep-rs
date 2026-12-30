@@ -348,9 +348,8 @@ fn clmul_prefix_xor(x: u64) -> u64 {
 /// - `$Store` is the integer that a table keeps each of its values in:
 ///   `$T` or a wider one. See [`narrow_store`].
 /// - `$nth_one` is the `nth_one_*` function for `$T`.
-/// - `$prep` says what `prep` does: `computed` or `looked_up`.
-/// - `$clmul` is the `cfg` condition under which `prep_fast` uses
-///   `clmul_moves`.
+/// - `$prep` says where `prep` and `prep_fast` get a table: `computed` or
+///   `looked_up`.
 macro_rules! width {
     // Evaluates to the `moves` of the table for `$mask`, with `$prefix_xor`
     // computing `x ^ (x << 1) ^ (x << 2) ^ ...` of `$x`.
@@ -378,17 +377,31 @@ macro_rules! width {
         moves
     }};
 
-    // `prep` that does the work.
-    (@prep computed, $T:ty) => {
+    // `prep` and `prep_fast` that do the work.
+    (@prep computed, $T:ty, $Store:ty, $steps:literal) => {
         /// Makes the table for `mask`.
         #[inline]
         pub const fn prep(mask: $T) -> Table {
             compute(mask)
         }
+
+        /// Like [`prep`], but not `const`, and so free to use a carry-less
+        /// multiplication if the CPU has one.
+        #[inline(always)]
+        pub fn prep_fast(mask: $T) -> Table {
+            match super::clmul_moves::<$steps>(mask.into()) {
+                Some(moves) => Table {
+                    mask: mask as $Store,
+                    moves: moves.map(|mv| mv as $Store),
+                },
+                None => prep(mask),
+            }
+        }
     };
 
-    // `prep` for a width with few enough masks to keep every table.
-    (@prep looked_up, $T:ty) => {
+    // `prep` and `prep_fast` for a width with few enough masks to keep
+    // every table.
+    (@prep looked_up, $T:ty, $Store:ty, $steps:literal) => {
         /// The table for every mask.
         const TABLES: [Table; 1 << <$T>::BITS] = {
             let mut tables = [compute(0); 1 << <$T>::BITS];
@@ -406,6 +419,13 @@ macro_rules! width {
         pub const fn prep(mask: $T) -> Table {
             TABLES[mask as usize]
         }
+
+        /// Like [`prep`], but not `const`. Nothing is faster than the
+        /// lookup, so it is the same.
+        #[inline(always)]
+        pub fn prep_fast(mask: $T) -> Table {
+            prep(mask)
+        }
     };
 
     (
@@ -415,8 +435,7 @@ macro_rules! width {
         $Store:ty,
         $steps:literal,
         $nth_one:ident,
-        $prep:ident,
-        $clmul:meta
+        $prep:ident
     ) => {
         /// The software implementation for one width. The
         /// [module above](super) lists the items.
@@ -451,29 +470,7 @@ macro_rules! width {
                 }
             }
 
-            width!(@prep $prep, $T);
-
-            /// Like [`prep`], but not `const`, and so free to use a
-            /// carry-less multiplication if the CPU has one.
-            #[cfg($clmul)]
-            #[inline(always)]
-            pub fn prep_fast(mask: $T) -> Table {
-                match super::clmul_moves::<$steps>(mask.into()) {
-                    Some(moves) => Table {
-                        mask: mask as $Store,
-                        moves: moves.map(|mv| mv as $Store),
-                    },
-                    None => prep(mask),
-                }
-            }
-
-            /// Like [`prep`], but not `const`. This build has nothing
-            /// faster to use, so it is the same.
-            #[cfg(not($clmul))]
-            #[inline(always)]
-            pub fn prep_fast(mask: $T) -> Table {
-                prep(mask)
-            }
+            width!(@prep $prep, $T, $Store, $steps);
 
             /// Returns the mask that `table` was made from.
             #[inline(always)]
@@ -532,6 +529,20 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     Some(width!(@moves u64, u64, STEPS, mask, |x| clmul_prefix_xor(x)))
 }
 
+/// A build for this target has no carry-less multiplication to use.
+#[cfg(not(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_feature = "aes"),
+    all(
+        target_arch = "riscv64",
+        any(target_feature = "zbc", target_feature = "zbkc")
+    ),
+)))]
+#[inline(always)]
+fn clmul_moves<const STEPS: usize>(_mask: u64) -> Option<[u64; STEPS]> {
+    None
+}
+
 /// The integers that the tables for 8 and 16 bits keep each value in.
 ///
 /// Arm computes in 32 bits or more. When a table has narrower values, the
@@ -560,11 +571,8 @@ width!(
     super::narrow_store::U8,
     3,
     nth_one_u8,
-    looked_up,
-    any()
+    looked_up
 );
-// A carry-less multiplication is worth its fixed cost for 16 bits only on
-// AArch64. For wider integers it is worth it wherever there is one.
 width!(
     w16,
     u16,
@@ -572,42 +580,16 @@ width!(
     super::narrow_store::U16,
     4,
     nth_one_u16,
-    computed,
-    all(target_arch = "aarch64", target_feature = "aes")
+    computed
 );
-
-/// `width!` for a width that is worth a carry-less multiplication.
-macro_rules! wide {
-    ($w:ident, $T:ty, $steps:literal, $nth_one:ident) => {
-        width!(
-            $w,
-            $T,
-            $T,
-            $T,
-            $steps,
-            $nth_one,
-            computed,
-            // Where `clmul_moves` exists.
-            any(
-                target_arch = "x86_64",
-                all(target_arch = "aarch64", target_feature = "aes"),
-                all(
-                    target_arch = "riscv64",
-                    any(target_feature = "zbc", target_feature = "zbkc")
-                ),
-            )
-        );
-    };
-}
-
-wide!(w32, u32, 5, nth_one_u32);
+width!(w32, u32, u32, u32, 5, nth_one_u32, computed);
 #[cfg(any(
     target_pointer_width = "64",
     target_arch = "x86_64",
     target_arch = "aarch64",
     target_arch = "wasm32"
 ))]
-wide!(w64, u64, 6, nth_one_u64);
+width!(w64, u64, u64, u64, 6, nth_one_u64, computed);
 
 /// Defines the module `$w` for the integer `$T`, with the module `$half`
 /// for the integer `$Half` on each half of the mask. The
