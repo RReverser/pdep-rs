@@ -186,31 +186,9 @@ mod sealed {
 
     impl<T: Copy + Eq + Hash + fmt::Debug> Value for T {}
 
-    /// The integer that a `Word` is, or for `usize` the one it is as wide
-    /// as.
-    #[derive(Clone, Copy, Debug)]
-    pub enum Width {
-        W8,
-        W16,
-        W32,
-        W64,
-        W128,
-    }
-
     pub trait SealedWord: Value {
         /// What a `Mask` of this type stores.
         type Prepared: Value;
-
-        /// Which integer this type is, for code that cannot call the
-        /// methods below because it is `const`.
-        const WIDTH: Width = match size_of::<Self>() {
-            1 => Width::W8,
-            2 => Width::W16,
-            4 => Width::W32,
-            8 => Width::W64,
-            16 => Width::W128,
-            _ => panic!("not an integer that the crate knows"),
-        };
 
         fn prepare(mask: Self) -> Self::Prepared;
 
@@ -222,7 +200,7 @@ mod sealed {
     }
 }
 
-use sealed::{SealedWord, Width};
+use sealed::SealedWord;
 
 /// Returns `a` as another integer of the same size.
 ///
@@ -249,27 +227,28 @@ const unsafe fn prepared<P: Copy, T: Word>(prepared: P) -> T::Prepared {
 /// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
 /// the software implementation's module for the integer that `$T` is.
 ///
-/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, `WIDTH` is
-/// the size of the integer, and the implementation for each integer takes
-/// `Prepared` from the module of its size.
+/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, and the
+/// implementation for each integer takes `Prepared` from the module of its
+/// size.
 macro_rules! by_width {
     ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
         by_width!(@match $T, $w, $soft, $body,
-            W8: arch::w8, soft::w8;
-            W16: arch::w16, soft::w16;
-            W32: arch::w32, soft::w32;
-            W64: arch::w64, soft::w64;
-            W128: w128, w128::soft;
+            1: arch::w8, soft::w8;
+            2: arch::w16, soft::w16;
+            4: arch::w32, soft::w32;
+            8: arch::w64, soft::w64;
+            16: w128, w128::soft;
         )
     };
-    (@match $T:ty, $w:ident, $soft:ident, $body:expr, $($Width:ident: $wide:path, $software:path;)*) => {
-        match <$T as SealedWord>::WIDTH {$(
-            Width::$Width => {
+    (@match $T:ty, $w:ident, $soft:ident, $body:expr, $($size:literal: $wide:path, $software:path;)*) => {
+        match size_of::<$T>() {
+            $($size => {
                 #[allow(unused_imports)]
                 use crate::{$wide as $w, $software as $soft};
                 $body
-            }
-        )*}
+            })*
+            _ => unreachable!(),
+        }
     };
 }
 
