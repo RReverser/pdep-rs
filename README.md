@@ -193,18 +193,22 @@ counts the trailing zeros.
 
 In software, `nth_one` does not use a `Mask`. Here `x` is the mask, and it
 is new on every call, so a `Mask` would build a table to place one bit.
-`nth_one` uses a
-[broadword select](https://vigna.di.unimi.it/ftp/papers/Broadword.pdf)
-instead, which needs no table for `x`.
+`nth_one` uses methods that need no table for `x`:
 
-Cost of a 64-bit `nth_one` on the same CPU, for calls that don't depend on
-each other, relative to `nth_one` with BMI2 behind the run-time check:
+- 8 and 16 bits: a lookup in a fixed table of all byte values, once per
+  byte;
+- 32 bits and more: a
+  [broadword select](https://vigna.di.unimi.it/ftp/papers/Broadword.pdf).
 
-| | time |
+Cost of 64-bit software calls that don't depend on each other, in CPU cycles
+per call. The numbers come from a model of Intel Skylake
+([uiCA](https://uica.uops.info/)), not from a measurement:
+
+| | cycles |
 | --- | --- |
-| `nth_one`, BMI2 | 1× |
-| `nth_one`, software | 2.6× |
-| a new software `Mask` for every `x` | 14× |
+| `nth_one` | 15 |
+| `extract` with a stored `Mask` | 9 |
+| `Mask::new` and `extract` | 42 to 72 |
 
 ## Naming
 
