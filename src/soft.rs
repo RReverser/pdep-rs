@@ -322,6 +322,66 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     Some(moves)
 }
 
+/// Returns the `moves` of the tables for two masks, as [`clmul_moves`]
+/// does for one.
+///
+/// Each step is written for one mask and then for the other. A core that
+/// runs instructions in order then works on one mask while the
+/// multiplication for the other is under way.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[inline(always)]
+fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]; 2]> {
+    if STEPS < 6 {
+        return None;
+    }
+    #[cfg(not(target_feature = "aes"))]
+    if !std::arch::is_aarch64_feature_detected!("aes") {
+        return None;
+    }
+    let mut moves = [[0; STEPS]; 2];
+    let [mut m0, mut m1] = masks;
+    let (mut mk0, mut mk1) = (!m0 << 1, !m1 << 1);
+    let mut i = 0;
+    while i < STEPS {
+        let (mp0, mp1): (u64, u64);
+        // SAFETY: as in `clmul_moves`.
+        unsafe {
+            asm_of_feature!(
+                "aes",
+                ".arch_extension aes",
+                "pmull {mp0_v:v}.1q, {mk0:v}.1d, {ones:v}.1d",
+                "pmull {mp1_v:v}.1q, {mk1:v}.1d, {ones:v}.1d",
+                "bic {mk0:v}.8b, {mk0:v}.8b, {mp0_v:v}.8b",
+                "bic {mk1:v}.8b, {mk1:v}.8b, {mp1_v:v}.8b",
+                "fmov {mp0}, {mp0_v:d}",
+                "fmov {mp1}, {mp1_v:d}",
+                mk0 = inout(vreg) mk0,
+                mk1 = inout(vreg) mk1,
+                ones = in(vreg) u64::MAX,
+                mp0_v = out(vreg) _,
+                mp1_v = out(vreg) _,
+                mp0 = lateout(reg) mp0,
+                mp1 = lateout(reg) mp1,
+            );
+        }
+        let (mv0, mv1) = (mp0 & m0, mp1 & m1);
+        moves[0][i] = mv0;
+        moves[1][i] = mv1;
+        m0 = (m0 ^ mv0) | (mv0 >> (1 << i));
+        m1 = (m1 ^ mv1) | (mv1 >> (1 << i));
+        i += 1;
+    }
+    Some(moves)
+}
+
+/// Returns the `moves` of the tables for two masks, each from
+/// [`clmul_moves`].
+#[cfg(not(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std"))))]
+#[inline(always)]
+fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]; 2]> {
+    Some([clmul_moves(masks[0])?, clmul_moves(masks[1])?])
+}
+
 /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
 /// multiplication by all ones.
 #[cfg(all(
@@ -406,6 +466,20 @@ macro_rules! width {
                     moves: moves.map(|mv| mv as $Store),
                 },
                 None => prep(mask),
+            }
+        }
+
+        /// [`prep_fast`] for two masks at once.
+        // Only a width that is a half of another needs this.
+        #[allow(dead_code)]
+        #[inline(always)]
+        pub fn prep_fast_pair(masks: [$T; 2]) -> [Table; 2] {
+            match super::clmul_moves_pair::<$steps>(masks.map(u64::from)) {
+                Some(moves) => [0, 1].map(|half| Table {
+                    mask: masks[half] as $Store,
+                    moves: moves[half].map(|mv| mv as $Store),
+                }),
+                None => masks.map(prep),
             }
         }
     };
@@ -878,10 +952,16 @@ macro_rules! halves {
             /// carry-less multiplication where the build has one.
             #[inline(always)]
             pub fn prep_fast(mask: $T) -> Table {
-                table(
-                    $half::prep_fast(mask as $Half),
-                    $half::prep_fast((mask >> HALF) as $Half),
-                )
+                let [lo, hi] = $half::prep_fast_pair([mask as $Half, (mask >> HALF) as $Half]);
+                table(lo, hi)
+            }
+
+            /// [`prep_fast`] for two masks at once.
+            // Only a width that is a half of another needs this.
+            #[allow(dead_code)]
+            #[inline(always)]
+            pub fn prep_fast_pair(masks: [$T; 2]) -> [Table; 2] {
+                masks.map(prep_fast)
             }
 
             /// Returns the mask that `table` was made from.
