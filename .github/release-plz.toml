@@ -1,0 +1,7 @@
+[workspace]
+# Publish only when the release pull request is merged, not whenever the version
+# in Cargo.toml changes.
+release_always = false
+# Commit messages here have no `feat:` prefix. A message that starts with "Add"
+# means a new feature, so the next version is a minor one.
+custom_minor_increment_regex = "^Add "
