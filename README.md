@@ -17,7 +17,7 @@ block-beta
   lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
   lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
   space:9
-  space:9
+  op["pext"] space:8
   space:9
   lr["result"] r7["0"] r6["0"] r5["0"] r4["0"] r3["b"] r2["c"] r1["e"] r0["h"]
   m6 --> r3
@@ -25,6 +25,8 @@ block-beta
   m3 --> r1
   m0 --> r0
   classDef label fill:none,stroke:none
+  classDef op fill:none,stroke:none,font-weight:bold
+  class op op
   classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
   class lv,lm,lr label
   class v6,v5,v3,v0,m6,m5,m3,m0,r3,r2,r1,r0 picked
@@ -40,7 +42,7 @@ block-beta
   columns 9
   lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
   space:9
-  space:9
+  op["pdep"] space:8
   space:9
   lr["result"] r7["0"] r6["e"] r5["f"] r4["0"] r3["g"] r2["0"] r1["0"] r0["h"]
   lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
@@ -49,6 +51,8 @@ block-beta
   v1 --> r3
   v0 --> r0
   classDef label fill:none,stroke:none
+  classDef op fill:none,stroke:none,font-weight:bold
+  class op op
   classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
   class lv,lm,lr label
   class v3,v2,v1,v0,m6,m5,m3,m0,r6,r5,r3,r0 picked
