@@ -87,6 +87,28 @@ macro_rules! required_by_build {
     };
 }
 
+/// Writes instructions out with `asm!`, for instructions of the target
+/// feature `$feature` that only read and write registers and leave the
+/// flags alone. `$operands` are the arguments of `asm!`, with a comma after
+/// the last one.
+///
+/// A build that requires the feature tells the compiler that the
+/// instructions are `pure`. The compiler may then drop them, or run them
+/// once for the same inputs.
+///
+/// Any other build runs them behind a check of the CPU. `pure` would let
+/// the compiler run them where the code does not, which may be before the
+/// check.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
+macro_rules! asm_of_feature {
+    ($feature:literal, $($operands:tt)*) => {{
+        #[cfg(target_feature = $feature)]
+        core::arch::asm!($($operands)* options(pure, nomem, nostack, preserves_flags));
+        #[cfg(not(target_feature = $feature))]
+        core::arch::asm!($($operands)* options(nomem, nostack, preserves_flags));
+    }};
+}
+
 /// The backend for the target.
 ///
 /// Every backend has the same items:

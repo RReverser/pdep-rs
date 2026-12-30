@@ -298,7 +298,8 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
         // Either the build requires a CPU with it, or the check above
         // found it. The instructions only read and write the registers.
         unsafe {
-            core::arch::asm!(
+            asm_of_feature!(
+                "aes",
                 // This code may be inlined into a crate built without the
                 // feature, as doctests are.
                 ".arch_extension aes",
@@ -311,10 +312,6 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
                 ones = in(vreg) u64::MAX,
                 mp_v = out(vreg) _,
                 mp = lateout(reg) mp,
-                // Not `pure`: that would let the compiler run the
-                // instructions where the code does not, which may be
-                // before the check of the CPU.
-                options(nomem, nostack, preserves_flags),
             );
         }
         let mv = mp & m;

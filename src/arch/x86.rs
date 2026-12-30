@@ -181,7 +181,8 @@ macro_rules! written_out {
             // SAFETY: a `Hardware` exists only on a CPU found to have
             // BMI2; the instruction only reads and writes the registers.
             unsafe {
-                core::arch::asm!(
+                asm_of_feature!(
+                    "bmi2",
                     concat!(
                         $instruction,
                         " {result", $register, "}, {x", $register, "}, {mask", $register, "}"
@@ -189,10 +190,6 @@ macro_rules! written_out {
                     result = lateout(reg) result,
                     x = in(reg) x,
                     mask = in(reg) mask,
-                    // Not `pure`: that would let the compiler run the
-                    // instruction where the code does not, which may be
-                    // before the check of the CPU.
-                    options(nomem, nostack, preserves_flags),
                 );
             }
             result
@@ -223,13 +220,12 @@ macro_rules! byte_instructions {
             // SAFETY: a `Hardware` exists only on a CPU found to have
             // BMI2; the instruction only reads and writes the registers.
             unsafe {
-                core::arch::asm!(
+                asm_of_feature!(
+                    "bmi2",
                     concat!($instruction, " {result:e}, eax, {mask:e}"),
                     result = lateout(reg) result,
                     in("al") x,
                     mask = in(reg) mask,
-                    // Not `pure`, as in `written_out!`.
-                    options(nomem, nostack, preserves_flags),
                 );
             }
             result
