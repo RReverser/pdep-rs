@@ -75,9 +75,7 @@ impl Clmul {
             #[cfg(target_arch = "x86_64")]
             use core::arch::x86_64::{__cpuid, __cpuid_count};
 
-            // CPUID is not available inside an SGX enclave, so trust the
-            // build, which does not require the features.
-            let present = !cfg!(target_env = "sgx") && {
+            let present = {
                 let vendor = __cpuid(0);
                 let version = __cpuid(1);
                 // "AuthenticAMD", with the base family 0xF and the extended
@@ -95,6 +93,11 @@ impl Clmul {
             present.then_some(Clmul(()))
         }
 
+        // An SGX enclave cannot ask, and this build does not require the
+        // features.
+        if cfg!(target_env = "sgx") {
+            return None;
+        }
         match CPU.load(Ordering::Relaxed) {
             PRESENT => Some(Self(())),
             ABSENT => None,
@@ -285,7 +288,8 @@ pub fn pext64(hardware: Hardware, x: u64, mask: u64) -> u64 {
         any(
             target_feature = "vaes",
             target_feature = "vpclmulqdq",
-            target_feature = "avx512f"
+            target_feature = "avx512f",
+            target_env = "sgx"
         )
     )
 ))]
@@ -311,7 +315,8 @@ macro_rules! counts {
         any(
             target_feature = "vaes",
             target_feature = "vpclmulqdq",
-            target_feature = "avx512f"
+            target_feature = "avx512f",
+            target_env = "sgx"
         )
     )
 )))]
@@ -363,13 +368,15 @@ pub fn count_ones64(hardware: Hardware, x: u64) -> u32 {
 
 // AMD has VAES, VPCLMULQDQ and AVX-512 only since Zen 3 or later, which is
 // also when its BMI2 stopped being microcode. A build that requires BMI2
-// and one of them therefore can't run where BMI2 is slow.
+// and one of them therefore can't run where BMI2 is slow. SGX enclaves run
+// on Intel CPUs only.
 #[cfg(all(
     target_feature = "bmi2",
     any(
         target_feature = "vaes",
         target_feature = "vpclmulqdq",
-        target_feature = "avx512f"
+        target_feature = "avx512f",
+        target_env = "sgx"
     )
 ))]
 always_hardware!(Hardware(()));
@@ -379,7 +386,8 @@ always_hardware!(Hardware(()));
     any(
         target_feature = "vaes",
         target_feature = "vpclmulqdq",
-        target_feature = "avx512f"
+        target_feature = "avx512f",
+        target_env = "sgx"
     )
 )))]
 pub use detect::Prepared;
@@ -391,7 +399,8 @@ pub use detect::Prepared;
     any(
         target_feature = "vaes",
         target_feature = "vpclmulqdq",
-        target_feature = "avx512f"
+        target_feature = "avx512f",
+        target_env = "sgx"
     )
 )))]
 mod detect {
@@ -418,6 +427,10 @@ mod detect {
     /// call asks the CPU. Every later call reads and compares one byte.
     #[inline(always)]
     fn hardware() -> Option<Hardware> {
+        // An SGX enclave cannot ask, and this build does not require BMI2.
+        if cfg!(target_env = "sgx") {
+            return None;
+        }
         match CPU.load(Ordering::Relaxed) {
             FAST => Some(Hardware(())),
             SLOW => None,
@@ -434,16 +447,9 @@ mod detect {
         fast.then_some(Hardware(()))
     }
 
-    /// CPUID is not available inside an SGX enclave, so trust the build.
-    #[cfg(target_env = "sgx")]
-    fn has_fast_bmi2() -> bool {
-        cfg!(all(target_feature = "bmi2", target_feature = "popcnt"))
-    }
-
     /// Asks CPUID whether the CPU has BMI2 and POPCNT, and whether it is
     /// one of those that have BMI2 as microcode. Every CPU with BMI2 has
     /// POPCNT; the check is what lets a `Hardware` stand for both.
-    #[cfg(not(target_env = "sgx"))]
     fn has_fast_bmi2() -> bool {
         #[cfg(target_arch = "x86")]
         use core::arch::x86::{__cpuid, __cpuid_count};
