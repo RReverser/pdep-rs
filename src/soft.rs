@@ -34,6 +34,16 @@ fn byte_popcounts(x: u64) -> u64 {
     unsafe { vget_lane_u64::<0>(vreinterpret_u64_u8(vcnt_u8(vcreate_u8(x)))) }
 }
 
+/// Returns the number of set bits of each byte of `x`, in that byte.
+///
+/// WebAssembly without SIMD has no instruction for this.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[inline(always)]
+fn byte_popcounts(x: u64) -> u64 {
+    use core::arch::wasm32::*;
+    u64x2_extract_lane::<0>(i8x16_popcnt(u64x2_splat(x)))
+}
+
 /// Defines `$name`, which returns the number of set bits of each byte of an
 /// `$T`, in that byte.
 ///
@@ -61,28 +71,33 @@ macro_rules! plain_byte_popcounts {
 
 plain_byte_popcounts!(
     // Where `nth_one_u64` is a broadword select and no instruction counts.
-    // WebAssembly has a vector instruction that counts, but an engine on
-    // x86 expands it to more work than this.
     #[cfg(all(
         any(
             target_pointer_width = "64",
             target_arch = "x86_64",
             target_arch = "wasm32"
         ),
-        not(target_arch = "aarch64")
+        not(target_arch = "aarch64"),
+        not(all(target_arch = "wasm32", target_feature = "simd128"))
     ))]
     byte_popcounts,
     u64
 );
 plain_byte_popcounts!(
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(any(
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
     byte_popcounts_u32,
     u32
 );
 
 /// Returns the number of set bits of each byte of `x`, in that byte, with
 /// the instruction that [`byte_popcounts`] uses.
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 #[inline(always)]
 fn byte_popcounts_u32(x: u32) -> u32 {
     byte_popcounts(x.into()) as u32
