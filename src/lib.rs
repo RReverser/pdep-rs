@@ -170,6 +170,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
+/// What masks and values have in common with what a [`Mask`] stores.
+#[doc(hidden)]
+pub trait Value: Copy + Eq + Hash + fmt::Debug {}
+
+impl<T: Copy + Eq + Hash + fmt::Debug> Value for T {}
+
 /// The integer that a [`Word`] is, or for `usize` the one it is as wide as.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
@@ -231,10 +237,10 @@ macro_rules! by_width {
 
 /// The integers that can be masks and values: `u8`, `u16`, `u32`, `u64`,
 /// `u128` and `usize`.
-pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
+pub trait Word: Value + sealed::Sealed {
     /// What a [`Mask`] of this type stores.
     #[doc(hidden)]
-    type Prepared: Copy + Eq + Hash + fmt::Debug;
+    type Prepared: Value;
 
     /// Which integer this type is, for code that cannot call the methods
     /// below because it is `const`.
