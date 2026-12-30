@@ -8,7 +8,8 @@ macro_rules! always {
     ($($name:ident: $T:ty;)*) => {$(
         #[inline(always)]
         fn $name(x: $T, mask: $T) -> $T {
-            // SAFETY: `bmi2` is enabled for the whole crate.
+            // SAFETY: the build enables BMI2 everywhere. The compiler does
+            // not count that, and wants the feature named on the caller.
             unsafe { raw::$name(x, mask) }
         }
     )*};
