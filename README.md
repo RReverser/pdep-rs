@@ -71,8 +71,10 @@ assert_eq!(pdep::nth_one(0b1011_0100_u8, 2), 5);
 
 All unsigned integer types work, from `u8` to `u128`, and `usize`.
 
-No dependencies. `no_std` without the default `std` Cargo feature, which only
-AArch64 uses: see [Prepared masks](#prepared-masks).
+No dependencies. The crate is `no_std`, except on AArch64 with an operating
+system. There, the default `std` Cargo feature makes `Mask::new` faster: see
+[Prepared masks](#prepared-masks). A `no_std` program for such a system needs
+`default-features = false`.
 
 ## Which one to use
 

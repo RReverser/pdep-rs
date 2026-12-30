@@ -262,7 +262,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 }
 
 /// The carry-less multiplication of AArch64.
-#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 mod pmull {
     use core::arch::{aarch64::*, asm};
 
@@ -277,13 +277,30 @@ mod pmull {
         /// Returns the proof, if this CPU has the instruction. A build
         /// that does not require `aes` asks the operating system for it,
         /// which takes `std`.
+        ///
+        /// The condition lists the systems that `std` can ask. On any
+        /// other, `std` may not exist, and would always answer no.
         #[inline(always)]
         pub fn get() -> Option<Self> {
-            #[cfg(not(target_feature = "aes"))]
-            if !std::arch::is_aarch64_feature_detected!("aes") {
-                return None;
+            #[cfg(all(
+                feature = "std",
+                not(target_feature = "aes"),
+                any(
+                    target_os = "linux",
+                    target_os = "android",
+                    target_os = "windows",
+                    target_os = "freebsd",
+                    target_os = "openbsd",
+                    target_vendor = "apple"
+                )
+            ))]
+            {
+                extern crate std;
+                if std::arch::is_aarch64_feature_detected!("aes") {
+                    return Some(Self(()));
+                }
             }
-            Some(Self(()))
+            cfg!(target_feature = "aes").then_some(Self(()))
         }
 
         /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
@@ -345,7 +362,7 @@ mod pmull {
 /// Each step is done for every mask before the next step. A core that runs
 /// instructions in order then works on one mask while the multiplication
 /// for another is under way.
-#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline]
 #[target_feature(enable = "neon")]
 fn clmul_moves_in_vectors<const STEPS: usize, const MASKS: usize>(
@@ -380,7 +397,7 @@ fn clmul_moves_in_vectors<const STEPS: usize, const MASKS: usize>(
 /// Only for 64 bits. A table for fewer bits takes shorter shifts, and the
 /// cores that run instructions in order make it faster with those: their
 /// vector instructions are slow.
-#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline(always)]
 fn clmul_moves_of_each<const STEPS: usize, const MASKS: usize>(
     masks: [u64; MASKS],
@@ -389,20 +406,20 @@ fn clmul_moves_of_each<const STEPS: usize, const MASKS: usize>(
         return None;
     }
     let pmull = pmull::Pmull::get()?;
-    // SAFETY: every AArch64 target of Rust that has `aes` or `std` has
-    // NEON, which is the feature of `clmul_moves_in_vectors`.
+    // SAFETY: the build requires NEON, which is the feature of
+    // `clmul_moves_in_vectors`.
     Some(unsafe { clmul_moves_in_vectors(pmull, masks) })
 }
 
 /// [`clmul_moves_of_each`] for one mask.
-#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     clmul_moves_of_each([mask]).map(|[moves]| moves)
 }
 
 /// [`clmul_moves_of_each`] for two masks.
-#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[inline(always)]
 fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]; 2]> {
     clmul_moves_of_each(masks)
@@ -410,7 +427,7 @@ fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]
 
 /// Returns the `moves` of the tables for two masks, each from
 /// [`clmul_moves`].
-#[cfg(not(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std"))))]
+#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 #[inline(always)]
 fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]; 2]> {
     Some([clmul_moves(masks[0])?, clmul_moves(masks[1])?])
@@ -788,7 +805,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 #[cfg(not(any(
     target_arch = "x86",
     target_arch = "x86_64",
-    all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")),
+    all(target_arch = "aarch64", target_feature = "neon"),
     all(
         target_arch = "riscv64",
         any(target_feature = "zbc", target_feature = "zbkc")

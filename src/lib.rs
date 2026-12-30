@@ -102,7 +102,7 @@ macro_rules! required_by_build {
 #[cfg(any(
     target_arch = "x86",
     target_arch = "x86_64",
-    all(target_arch = "aarch64", any(target_feature = "aes", feature = "std"))
+    all(target_arch = "aarch64", target_feature = "neon")
 ))]
 macro_rules! asm_of_feature {
     ($feature:literal, $($operands:tt)*) => {{
@@ -151,9 +151,6 @@ macro_rules! asm_of_feature {
 )]
 mod arch;
 mod soft;
-
-#[cfg(feature = "std")]
-extern crate std;
 
 use core::hint::select_unpredictable;
 

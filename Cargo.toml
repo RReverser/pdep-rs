@@ -14,7 +14,8 @@ exclude = [".github", ".gitignore"]
 [features]
 default = ["std"]
 # Lets the crate ask the operating system what the CPU has, where the CPU
-# cannot say that itself. Only AArch64 needs it.
+# cannot say that itself. Only AArch64 needs it. It does nothing on targets
+# without an operating system.
 std = []
 
 [lints.rust.unexpected_cfgs]
