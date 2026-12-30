@@ -761,13 +761,12 @@ width!(w64, u64, u64, u64, 6, nth_one_u64, computed);
 /// The halves are connected in one way only. The low half of the mask takes
 /// as many of the low bits of the compact value as it has set bits. The
 /// high half takes the bits after those.
-///
-/// `$steps` says how `pext` and `pdep` do the steps of the two halves:
-/// `apart` or `together`.
 macro_rules! halves {
     // One half after the other. A CPU that reorders instructions runs the
-    // two at the same time.
-    (@steps apart, $T:ty, $half:ident, $Half:ty) => {
+    // two at the same time. Writing each step for one half and then for
+    // the other changes nothing: the compiler still puts one half after
+    // the other.
+    (@steps $T:ty, $half:ident, $Half:ty) => {
         /// Moves the bits of `x` under the mask to the low bits.
         // Out of line, a call with a new table stores the table first.
         #[inline(always)]
@@ -787,46 +786,7 @@ macro_rules! halves {
         }
     };
 
-    // Each step on one half and then on the other, which needs the halves
-    // to be made by `width!`.
-    //
-    // This is for a CPU that mostly runs instructions in order, two at a
-    // time. The compiler puts the instructions of a step for the two
-    // halves next to each other, and such a CPU runs them as a pair. It
-    // could not pair the steps of one half, which wait for each other.
-    (@steps together, $T:ty, $half:ident, $Half:ty) => {
-        /// Moves the bits of `x` under the mask to the low bits.
-        #[inline(always)]
-        pub const fn pext(table: &Table, x: $T) -> $T {
-            let mut lo = x as $Half & $half::mask(&table.lo);
-            let mut hi = (x >> HALF) as $Half & $half::mask(&table.hi);
-            let mut i = 0;
-            while i < table.lo.moves.len() {
-                lo = extract_step!(lo, table.lo.moves[i] as $Half, 1 << i);
-                hi = extract_step!(hi, table.hi.moves[i] as $Half, 1 << i);
-                i += 1;
-            }
-            join(lo, hi, table.lo_ones)
-        }
-
-        /// Moves the low bits of `x` to the set bits of the mask.
-        #[inline(always)]
-        pub const fn pdep(table: &Table, x: $T) -> $T {
-            let mut lo = x as $Half;
-            let mut hi = high_half(x, table.lo_ones);
-            let mut i = table.lo.moves.len();
-            while i > 0 {
-                i -= 1;
-                let mv_lo = table.lo.moves[i] as $Half;
-                let mv_hi = table.hi.moves[i] as $Half;
-                lo = (lo & !mv_lo) | ((lo << (1 << i)) & mv_lo);
-                hi = (hi & !mv_hi) | ((hi << (1 << i)) & mv_hi);
-            }
-            (lo & $half::mask(&table.lo)) as $T | ((hi & $half::mask(&table.hi)) as $T) << HALF
-        }
-    };
-
-    ($w:ident, $T:ty, $half:ident, $Half:ty, $steps:ident) => {
+    ($w:ident, $T:ty, $half:ident, $Half:ty) => {
         /// The software implementation for one width, made of two halves.
         /// The [module above](super) lists the items.
         pub mod $w {
@@ -930,7 +890,7 @@ macro_rules! halves {
                 $half::mask(&table.lo) as $T | ($half::mask(&table.hi) as $T) << HALF
             }
 
-            halves!(@steps $steps, $T, $half, $Half);
+            halves!(@steps $T, $half, $Half);
 
             /// Returns the position of the `n`th set bit of `x`, counting
             /// from zero, or the width if `x` has `n` or fewer set bits.
@@ -990,15 +950,11 @@ macro_rules! halves {
     };
 }
 
-// 32-bit Arm cores mostly run instructions in order.
-#[cfg(target_arch = "arm")]
-halves!(w64, u64, w32, u32, together);
 #[cfg(not(any(
     target_pointer_width = "64",
     target_arch = "x86_64",
     target_arch = "aarch64",
-    target_arch = "wasm32",
-    target_arch = "arm"
+    target_arch = "wasm32"
 )))]
-halves!(w64, u64, w32, u32, apart);
-halves!(w128, u128, w64, u64, apart);
+halves!(w64, u64, w32, u32);
+halves!(w128, u128, w64, u64);
