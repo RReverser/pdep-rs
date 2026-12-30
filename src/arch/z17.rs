@@ -67,14 +67,5 @@ fn pext64(x: u64, mask: u64) -> u64 {
     unsafe { bextg(x, mask) >> unused_bits(mask) }
 }
 
-#[inline(always)]
-fn pdep32(x: u32, mask: u32) -> u32 {
-    pdep64(x.into(), mask.into()) as u32
-}
-
-#[inline(always)]
-fn pext32(x: u32, mask: u32) -> u32 {
-    pext64(x.into(), mask.into()) as u32
-}
-
-hardware_api!();
+narrow_through_64!();
+widths!(hardware_api);

@@ -147,29 +147,24 @@ macro_rules! width {
 // A carry-less multiplication only beats the plain shifts on wider words.
 width!(w8, u8, 3, any());
 width!(w16, u16, 4, any());
-width!(
-    w32,
-    u32,
-    5,
-    any(
-        all(target_arch = "x86_64", target_feature = "pclmulqdq"),
-        all(target_arch = "aarch64", target_feature = "aes"),
-        all(
-            target_arch = "riscv64",
-            any(target_feature = "zbc", target_feature = "zbkc")
-        ),
-    )
-);
-width!(
-    w64,
-    u64,
-    6,
-    any(
-        all(target_arch = "x86_64", target_feature = "pclmulqdq"),
-        all(target_arch = "aarch64", target_feature = "aes"),
-        all(
-            target_arch = "riscv64",
-            any(target_feature = "zbc", target_feature = "zbkc")
-        ),
-    )
-);
+macro_rules! wide {
+    ($w:ident, $T:ty, $steps:literal) => {
+        width!(
+            $w,
+            $T,
+            $steps,
+            // Where `clmul_prefix_xor` exists.
+            any(
+                all(target_arch = "x86_64", target_feature = "pclmulqdq"),
+                all(target_arch = "aarch64", target_feature = "aes"),
+                all(
+                    target_arch = "riscv64",
+                    any(target_feature = "zbc", target_feature = "zbkc")
+                ),
+            )
+        );
+    };
+}
+
+wide!(w32, u32, 5);
+wide!(w64, u64, 6);

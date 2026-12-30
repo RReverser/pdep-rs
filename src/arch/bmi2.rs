@@ -22,4 +22,4 @@ always! {
     pext64: u64;
 }
 
-hardware_api!();
+widths!(hardware_api);

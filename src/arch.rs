@@ -2,7 +2,8 @@
 //! implementation, and a prepared mask is its precomputed table.
 
 macro_rules! width {
-    ($w:ident, $T:ty) => {
+    // The rest is for hardware backends.
+    ($w:ident, $T:ty, $($hardware:tt)*) => {
         pub(crate) mod $w {
             use crate::soft::$w::Table;
 
@@ -38,7 +39,4 @@ macro_rules! width {
     };
 }
 
-width!(w8, u8);
-width!(w16, u16);
-width!(w32, u32);
-width!(w64, u64);
+widths!(width);

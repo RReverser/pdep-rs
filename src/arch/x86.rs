@@ -213,7 +213,4 @@ macro_rules! width {
     };
 }
 
-width!(w8, u8, u32, pdep32, pext32);
-width!(w16, u16, u32, pdep32, pext32);
-width!(w32, u32, u32, pdep32, pext32);
-width!(w64, u64, u64, pdep64, pext64);
+widths!(width);

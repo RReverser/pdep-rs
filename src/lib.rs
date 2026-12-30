@@ -1,17 +1,71 @@
 #![no_std]
 #![doc = include_str!("../README.md")]
 
+/// Calls `$backend!` for each width that a backend implements, with the
+/// width's module name, its integer, and the integer and functions that a
+/// hardware backend does it through. Also makes `usize` the one of these
+/// integers that it is as wide as.
+macro_rules! widths {
+    ($backend:ident) => {
+        widths!($backend:
+            w8 u8 u32 pdep32 pext32,
+            w16 u16 "16" u32 pdep32 pext32,
+            w32 u32 "32" u32 pdep32 pext32,
+            w64 u64 "64" u64 pdep64 pext64
+        );
+    };
+    ($backend:ident: $($w:ident $T:ident $($pointer:literal)? $Via:ident $pdep:ident $pext:ident),*) => {$(
+        $backend!($w, $T, $Via, $pdep, $pext);
+
+        $(#[cfg(target_pointer_width = $pointer)]
+        impl crate::sealed::SealedWord for usize {
+            type Prepared = <$T as crate::sealed::SealedWord>::Prepared;
+
+            #[inline(always)]
+            fn prepare(mask: Self) -> Self::Prepared {
+                <$T as crate::sealed::SealedWord>::prepare(mask as $T)
+            }
+
+            #[inline(always)]
+            fn mask_of(prepared: &Self::Prepared) -> Self {
+                <$T as crate::sealed::SealedWord>::mask_of(prepared) as usize
+            }
+
+            #[inline(always)]
+            fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self {
+                <$T as crate::sealed::SealedWord>::deposit_prepared(prepared, x as $T) as usize
+            }
+
+            #[inline(always)]
+            fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self {
+                <$T as crate::sealed::SealedWord>::extract_prepared(prepared, x as $T) as usize
+            }
+        })?
+    )*};
+}
+
+/// Defines `pdep32` and `pext32` in a hardware backend whose instructions
+/// are 64-bit only.
+#[allow(unused_macros)]
+macro_rules! narrow_through_64 {
+    () => {
+        #[inline(always)]
+        fn pdep32(x: u32, mask: u32) -> u32 {
+            pdep64(x.into(), mask.into()) as u32
+        }
+
+        #[inline(always)]
+        fn pext32(x: u32, mask: u32) -> u32 {
+            pext64(x.into(), mask.into()) as u32
+        }
+    };
+}
+
 /// Defines, in a hardware backend that has `pdep32`, `pext32`, `pdep64` and
 /// `pext64`, what `arch.rs` defines for the software one. Here a prepared
 /// mask is just the mask.
 #[allow(unused_macros)]
 macro_rules! hardware_api {
-    () => {
-        hardware_api!(w8, u8, u32, pdep32, pext32);
-        hardware_api!(w16, u16, u32, pdep32, pext32);
-        hardware_api!(w32, u32, u32, pdep32, pext32);
-        hardware_api!(w64, u64, u64, pdep64, pext64);
-    };
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
             #[inline(always)]
@@ -242,6 +296,8 @@ macro_rules! by_width {
 /// `u128` and `usize`.
 pub trait Word: sealed::SealedWord {}
 
+impl<T: SealedWord> Word for T {}
+
 /// A mask for [`deposit`](Self::deposit) and [`extract`](Self::extract) at
 /// run time.
 ///
@@ -396,44 +452,5 @@ impl<T: Word> SoftwareMask<T> {
         by_width!(T, |w, soft| Mask(same(w::from_table(&soft::prep(same(
             self.0
         ))))))
-    }
-}
-
-impl Word for u8 {}
-impl Word for u16 {}
-impl Word for u32 {}
-impl Word for u64 {}
-impl Word for u128 {}
-impl Word for usize {}
-
-#[cfg(target_pointer_width = "16")]
-type Pointer = u16;
-#[cfg(target_pointer_width = "32")]
-type Pointer = u32;
-#[cfg(target_pointer_width = "64")]
-type Pointer = u64;
-
-/// `usize` is the integer of its width.
-impl SealedWord for usize {
-    type Prepared = <Pointer as SealedWord>::Prepared;
-
-    #[inline(always)]
-    fn prepare(mask: Self) -> Self::Prepared {
-        Pointer::prepare(mask as Pointer)
-    }
-
-    #[inline(always)]
-    fn mask_of(prepared: &Self::Prepared) -> Self {
-        Pointer::mask_of(prepared) as usize
-    }
-
-    #[inline(always)]
-    fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self {
-        Pointer::deposit_prepared(prepared, x as Pointer) as usize
-    }
-
-    #[inline(always)]
-    fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self {
-        Pointer::extract_prepared(prepared, x as Pointer) as usize
     }
 }
