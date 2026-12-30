@@ -20,31 +20,37 @@ use core::arch::x86_64::{_pdep_u32, _pdep_u64, _pext_u32, _pext_u64};
 #[derive(Clone, Copy, Debug)]
 pub struct Hardware(());
 
-/// Proof that this CPU has PCLMULQDQ, the carry-less multiplication. The
-/// software implementation makes its tables faster with it.
+/// Proof that this CPU has PCLMULQDQ, the carry-less multiplication, and
+/// is fast at it. The software implementation makes its tables faster with
+/// it.
+///
+/// The first CPUs with PCLMULQDQ run it as many micro-operations, which is
+/// slower than the shifts that it replaces. Every CPU with AVX2 is fast at
+/// it, so AVX2 is the test, although nothing here uses AVX2.
 ///
 /// Only [`Clmul::get`] makes one.
 #[derive(Clone, Copy, Debug)]
 pub struct Clmul(());
 
 impl Clmul {
-    /// Returns the proof. This build requires a CPU with PCLMULQDQ.
-    #[cfg(target_feature = "pclmulqdq")]
+    /// Returns the proof. This build requires a CPU with PCLMULQDQ and
+    /// AVX2.
+    #[cfg(all(target_feature = "pclmulqdq", target_feature = "avx2"))]
     #[inline(always)]
     pub fn get() -> Option<Self> {
         Some(Self(()))
     }
 
-    /// Returns the proof if this CPU has PCLMULQDQ. The first call asks
-    /// the CPU. Every later call reads and compares one byte.
-    #[cfg(not(target_feature = "pclmulqdq"))]
+    /// Returns the proof if this CPU has PCLMULQDQ and AVX2. The first call
+    /// asks the CPU. Every later call reads and compares one byte.
+    #[cfg(not(all(target_feature = "pclmulqdq", target_feature = "avx2")))]
     #[inline(always)]
     pub fn get() -> Option<Self> {
         use core::sync::atomic::{AtomicU8, Ordering};
 
         /// [`CPU`] before [`detect`] has run.
         const UNKNOWN: u8 = 0;
-        /// [`CPU`] on a CPU with PCLMULQDQ.
+        /// [`CPU`] on a CPU with PCLMULQDQ and AVX2.
         const PRESENT: u8 = 1;
         /// [`CPU`] on any other CPU.
         const ABSENT: u8 = 2;
@@ -60,15 +66,18 @@ impl Clmul {
         #[cold]
         #[inline(never)]
         fn detect() -> Option<Clmul> {
-            // CPUID is not available inside an SGX enclave, so trust the
-            // build, which does not require PCLMULQDQ. Elsewhere, bit 1 is
-            // PCLMULQDQ.
             #[cfg(target_arch = "x86")]
-            use core::arch::x86::__cpuid;
+            use core::arch::x86::{__cpuid, __cpuid_count};
             #[cfg(target_arch = "x86_64")]
-            use core::arch::x86_64::__cpuid;
+            use core::arch::x86_64::{__cpuid, __cpuid_count};
 
-            let present = !cfg!(target_env = "sgx") && __cpuid(1).ecx & 1 << 1 != 0;
+            // CPUID is not available inside an SGX enclave, so trust the
+            // build, which does not require both features. Elsewhere, bit 1
+            // of leaf 1 is PCLMULQDQ and bit 5 of leaf 7 is AVX2.
+            let present = !cfg!(target_env = "sgx")
+                && __cpuid(0).eax >= 7
+                && __cpuid(1).ecx & 1 << 1 != 0
+                && __cpuid_count(7, 0).ebx & 1 << 5 != 0;
             CPU.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
             present.then_some(Clmul(()))
         }
