@@ -104,7 +104,7 @@ alone. The right choice does that work as early and as rarely as possible.
 | AArch64 | built with `sve2-bitperm` | [`BDEP`][arm-bdep], [`BEXT`][arm-bext] | real CPU |
 | PowerPC64 | built with `--cfg pdep_power10` | [`PDEPD`, `PEXTD`][power] | QEMU |
 | s390x | built with `miscellaneous-extensions-4` (z17) | [`BDEPG`, `BEXTG`][z] | compiled only, never run |
-| anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; WebAssembly compiled only |
+| anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x, RISC-V and WebAssembly |
 
 [intel]: https://cdrdv2-public.intel.com/671110/325383-sdm-vol-2abcd.pdf "Intel 64 and IA-32 Architectures Software Developer's Manual, volume 2"
 [arm-bdep]: https://developer.arm.com/documentation/ddi0602/2021-06/SVE-Instructions/BDEP--Scatter-lower-bits-into-positions-selected-by-bitmask-
