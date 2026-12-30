@@ -68,4 +68,4 @@ fn pext64(x: u64, mask: u64) -> u64 {
 }
 
 narrow_through_64!();
-widths!();
+impl_words!();

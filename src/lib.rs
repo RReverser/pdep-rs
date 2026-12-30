@@ -1,17 +1,20 @@
 #![no_std]
 #![doc = include_str!("../README.md")]
 
-/// Calls `$backend!` for each width that a backend implements, with the
-/// width's module name, its integer, and the integer and functions that a
-/// hardware backend does it through. Also makes `usize` the one of these
-/// integers that it is as wide as.
+/// Implements `SealedWord` in a backend, for `u8`, `u16`, `u32`, `u64` and
+/// `usize`.
 ///
-/// Without `$backend`, defines the widths for a hardware backend that has
-/// `pdep32`, `pext32`, `pdep64` and `pext64`. There a prepared mask is just
-/// the mask.
-macro_rules! widths {
+/// `impl_words!()` is for a hardware backend that has `pdep32`, `pext32`,
+/// `pdep64` and `pext64`. There a prepared mask is just the mask.
+///
+/// `impl_words!(impl_word)` is for the other backends. It calls the
+/// backend's `impl_word!` for each integer except `usize`, with the name of
+/// the integer's module, the integer, and the integer and functions that a
+/// hardware backend does it through. `usize` becomes the integer that it is
+/// as wide as.
+macro_rules! impl_words {
     () => {
-        widths!(widths);
+        impl_words!(impl_words);
     };
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
@@ -46,7 +49,7 @@ macro_rules! widths {
         }
     };
     ($backend:ident) => {
-        widths!($backend:
+        impl_words!($backend:
             w8 u8 u32 pdep32 pext32,
             w16 u16 "16" u32 pdep32 pext32,
             w32 u32 "32" u32 pdep32 pext32,

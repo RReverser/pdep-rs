@@ -1,7 +1,7 @@
 //! No hardware support on this target: everything goes through the software
 //! implementation, and a prepared mask is its precomputed table.
 
-macro_rules! width {
+macro_rules! impl_word {
     // The rest is for hardware backends.
     ($w:ident, $T:ty, $($hardware:tt)*) => {
         pub(crate) mod $w {
@@ -39,4 +39,4 @@ macro_rules! width {
     };
 }
 
-widths!(width);
+impl_words!(impl_word);

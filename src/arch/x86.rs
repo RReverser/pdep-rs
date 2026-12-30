@@ -113,7 +113,7 @@ fn has_fast_bmi2() -> bool {
     !((vendor == amd || vendor == hygon) && family < 0x19)
 }
 
-macro_rules! width {
+macro_rules! impl_word {
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
             use super::{Bmi2, bmi2};
@@ -213,4 +213,4 @@ macro_rules! width {
     };
 }
 
-widths!(width);
+impl_words!(impl_word);

@@ -22,4 +22,4 @@ always! {
     pext64: u64;
 }
 
-widths!();
+impl_words!();
