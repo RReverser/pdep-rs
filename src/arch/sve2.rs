@@ -11,9 +11,10 @@ use core::arch::asm;
 // that they still assemble when inlined into a crate built without it, as
 // doctests are.
 
+/// `BDEP` on the low 64 bits of two vector registers.
 #[inline]
 #[target_feature(enable = "sve2-bitperm")]
-unsafe fn bdep(x: u64, mask: u64) -> u64 {
+fn bdep(x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: the instruction only touches the two registers named here.
     unsafe {
@@ -27,9 +28,10 @@ unsafe fn bdep(x: u64, mask: u64) -> u64 {
     result
 }
 
+/// `BEXT` on the low 64 bits of two vector registers.
 #[inline]
 #[target_feature(enable = "sve2-bitperm")]
-unsafe fn bext(x: u64, mask: u64) -> u64 {
+fn bext(x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: as in `bdep`.
     unsafe {
@@ -43,17 +45,18 @@ unsafe fn bext(x: u64, mask: u64) -> u64 {
     result
 }
 
+/// Deposit, as the crate expects it of a backend.
 #[inline(always)]
-fn pdep64(x: u64, mask: u64) -> u64 {
+pub fn pdep64(_: Hardware, x: u64, mask: u64) -> u64 {
     // SAFETY: `sve2-bitperm` is enabled for the whole crate.
     unsafe { bdep(x, mask) }
 }
 
+/// Extract, as the crate expects it of a backend.
 #[inline(always)]
-fn pext64(x: u64, mask: u64) -> u64 {
+pub fn pext64(_: Hardware, x: u64, mask: u64) -> u64 {
     // SAFETY: `sve2-bitperm` is enabled for the whole crate.
     unsafe { bext(x, mask) }
 }
 
-narrow_through_64!();
-impl_words!();
+required_by_build!();

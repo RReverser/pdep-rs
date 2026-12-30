@@ -20,9 +20,10 @@ fn unused_bits(mask: u64) -> u32 {
 // that they still assemble when inlined into a crate built without it, as
 // doctests are.
 
+/// `BDEPG`: moves the high bits of `x` to the set bits of `mask`.
 #[inline]
 #[target_feature(enable = "miscellaneous-extensions-4")]
-unsafe fn bdepg(x: u64, mask: u64) -> u64 {
+fn bdepg(x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: the instruction only reads and writes the registers named
     // here.
@@ -38,9 +39,10 @@ unsafe fn bdepg(x: u64, mask: u64) -> u64 {
     result
 }
 
+/// `BEXTG`: moves the bits of `x` under `mask` to the high bits.
 #[inline]
 #[target_feature(enable = "miscellaneous-extensions-4")]
-unsafe fn bextg(x: u64, mask: u64) -> u64 {
+fn bextg(x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: as in `bdepg`.
     unsafe {
@@ -55,17 +57,18 @@ unsafe fn bextg(x: u64, mask: u64) -> u64 {
     result
 }
 
+/// Deposit, as the crate expects it of a backend.
 #[inline(always)]
-fn pdep64(x: u64, mask: u64) -> u64 {
+pub fn pdep64(_: Hardware, x: u64, mask: u64) -> u64 {
     // SAFETY: the facility is enabled for the whole crate.
     unsafe { bdepg(x << unused_bits(mask), mask) }
 }
 
+/// Extract, as the crate expects it of a backend.
 #[inline(always)]
-fn pext64(x: u64, mask: u64) -> u64 {
+pub fn pext64(_: Hardware, x: u64, mask: u64) -> u64 {
     // SAFETY: the facility is enabled for the whole crate.
     unsafe { bextg(x, mask) >> unused_bits(mask) }
 }
 
-narrow_through_64!();
-impl_words!();
+required_by_build!();

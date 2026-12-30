@@ -1,27 +1,94 @@
-//! x86 where BMI2 has to be decided at run time: either the build does not
-//! require it, or the build may run on the AMD processors that have it only
-//! as slow microcode (everything before Zen 3).
+//! The backend for x86 and x86-64: BMI2 `PDEP` and `PEXT`.
+//!
+//! Not every CPU with BMI2 is fast at it. AMD processors before Zen 3 have
+//! the instructions only as microcode, which is slower than the software
+//! implementation. So the instructions are used only on a CPU that has BMI2
+//! and is not one of those.
+//!
+//! Some builds can only run on such a CPU. There a mask is just the mask.
+//! In every other build, the `detect` module asks the CPU.
 
-use core::sync::atomic::{AtomicU8, Ordering};
+#[cfg(target_arch = "x86")]
+use core::arch::x86::{_pdep_u32, _pext_u32};
+#[cfg(target_arch = "x86_64")]
+use core::arch::x86_64::{_pdep_u32, _pdep_u64, _pext_u32, _pext_u64};
 
-#[path = "bmi2_raw.rs"]
-mod raw;
-
-/// Proof that this CPU has BMI2 and executes it natively. Only [`cpu`] and
-/// [`detect`] make one.
+/// Proof that this CPU has BMI2 and executes it natively.
+///
+/// Only two places make one: the build that requires such a CPU, and
+/// the `detect` module after it has asked the CPU.
 #[derive(Clone, Copy, Debug)]
-pub struct Bmi2(());
+pub struct Hardware(());
 
+/// The instructions, in functions that enable BMI2 for themselves. Calling
+/// one is safe from code that has BMI2 and `unsafe` from code that does
+/// not.
+mod bmi2 {
+    use super::*;
+
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pdep32(x: u32, mask: u32) -> u32 {
+        _pdep_u32(x, mask)
+    }
+
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pext32(x: u32, mask: u32) -> u32 {
+        _pext_u32(x, mask)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pdep64(x: u64, mask: u64) -> u64 {
+        _pdep_u64(x, mask)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pext64(x: u64, mask: u64) -> u64 {
+        _pext_u64(x, mask)
+    }
+
+    /// 32-bit x86 has no 64-bit form, so this does one half of the mask at
+    /// a time.
+    #[cfg(target_arch = "x86")]
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pdep64(x: u64, mask: u64) -> u64 {
+        let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
+        // The low half of the mask can use up all 32 low bits of `x`, so
+        // shift as `u64`.
+        let x_hi = (x >> mask_lo.count_ones()) as u32;
+        u64::from(_pdep_u32(x as u32, mask_lo)) | u64::from(_pdep_u32(x_hi, mask_hi)) << 32
+    }
+
+    /// 32-bit x86 has no 64-bit form, so this does one half of the mask at
+    /// a time.
+    #[cfg(target_arch = "x86")]
+    #[inline]
+    #[target_feature(enable = "bmi2")]
+    pub fn pext64(x: u64, mask: u64) -> u64 {
+        let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
+        let lo = _pext_u32(x as u32, mask_lo);
+        let hi = _pext_u32((x >> 32) as u32, mask_hi);
+        u64::from(lo) | u64::from(hi) << mask_lo.count_ones()
+    }
+}
+
+/// Defines the instructions that the crate expects of a backend, each as
+/// the function of [`bmi2`] with the same name.
 macro_rules! instructions {
-    ($($name:ident: $T:ty;)*) => {
-        impl Bmi2 {$(
-            #[inline(always)]
-            fn $name(self, x: $T, mask: $T) -> $T {
-                // SAFETY: a `Bmi2` exists only on a CPU found to have BMI2.
-                unsafe { raw::$name(x, mask) }
-            }
-        )*}
-    };
+    ($($name:ident: $T:ty;)*) => {$(
+        #[inline(always)]
+        pub fn $name(_: Hardware, x: $T, mask: $T) -> $T {
+            // SAFETY: a `Hardware` exists only where the build requires
+            // BMI2, or on a CPU found to have it.
+            unsafe { bmi2::$name(x, mask) }
+        }
+    )*};
 }
 
 instructions! {
@@ -31,186 +98,203 @@ instructions! {
     pext64: u64;
 }
 
-enum Cpu {
-    /// Not looked at yet.
-    Unknown,
-    Fast(Bmi2),
-    Slow,
-}
+// AMD has VAES, VPCLMULQDQ and AVX-512 only since Zen 3 or later, which is
+// also when its BMI2 stopped being microcode. A build that requires BMI2
+// and one of them therefore can't run where BMI2 is slow.
+#[cfg(all(
+    target_feature = "bmi2",
+    any(
+        target_feature = "vaes",
+        target_feature = "vpclmulqdq",
+        target_feature = "avx512f"
+    )
+))]
+always_hardware!(Hardware(()));
 
-const UNKNOWN: u8 = 0;
-const FAST: u8 = 1;
-const SLOW: u8 = 2;
+#[cfg(not(all(
+    target_feature = "bmi2",
+    any(
+        target_feature = "vaes",
+        target_feature = "vpclmulqdq",
+        target_feature = "avx512f"
+    )
+)))]
+pub use detect::Prepared;
 
-/// What [`detect`] found, once it has run.
-///
-/// A relaxed load is an ordinary read of the byte; the atomic type only
-/// makes it sound to race with the store in [`detect`], which always stores
-/// the same value.
-static CPU: AtomicU8 = AtomicU8::new(UNKNOWN);
+/// For a build that may run on a CPU without fast BMI2: the check of the
+/// CPU, and a [`Prepared`] that depends on the check.
+#[cfg(not(all(
+    target_feature = "bmi2",
+    any(
+        target_feature = "vaes",
+        target_feature = "vpclmulqdq",
+        target_feature = "avx512f"
+    )
+)))]
+mod detect {
+    use super::Hardware;
+    use crate::sealed::SealedWord;
+    use core::hash::{Hash, Hasher};
+    use core::sync::atomic::{AtomicU8, Ordering};
 
-#[inline(always)]
-fn cpu() -> Cpu {
-    match CPU.load(Ordering::Relaxed) {
-        UNKNOWN => Cpu::Unknown,
-        FAST => Cpu::Fast(Bmi2(())),
-        _ => Cpu::Slow,
-    }
-}
+    /// [`CPU`] before [`detect`] has run.
+    const UNKNOWN: u8 = 0;
+    /// [`CPU`] on a CPU with fast BMI2.
+    const FAST: u8 = 1;
+    /// [`CPU`] on any other CPU.
+    const SLOW: u8 = 2;
 
-/// [`cpu`], looking at the CPU if that hasn't happened yet.
-#[inline(always)]
-fn bmi2() -> Option<Bmi2> {
-    match cpu() {
-        Cpu::Unknown => detect(),
-        Cpu::Fast(bmi2) => Some(bmi2),
-        Cpu::Slow => None,
-    }
-}
+    /// What [`detect`] found, once it has run.
+    ///
+    /// A relaxed load is an ordinary read of the byte. The atomic type only
+    /// makes it sound to race with the store in [`detect`], which always
+    /// stores the same value.
+    static CPU: AtomicU8 = AtomicU8::new(UNKNOWN);
 
-#[cold]
-#[inline(never)]
-fn detect() -> Option<Bmi2> {
-    let fast = has_fast_bmi2();
-    CPU.store(if fast { FAST } else { SLOW }, Ordering::Relaxed);
-    fast.then_some(Bmi2(()))
-}
-
-/// CPUID is not available inside an SGX enclave, so trust the build.
-#[cfg(target_env = "sgx")]
-fn has_fast_bmi2() -> bool {
-    cfg!(target_feature = "bmi2")
-}
-
-#[cfg(not(target_env = "sgx"))]
-fn has_fast_bmi2() -> bool {
-    #[cfg(target_arch = "x86")]
-    use core::arch::x86::{__cpuid, __cpuid_count};
-    #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::{__cpuid, __cpuid_count};
-
-    let vendor = __cpuid(0);
-    if vendor.eax < 7 {
-        return false;
-    }
-    let version = __cpuid(1).eax;
-    let extended = __cpuid_count(7, 0).ebx;
-
-    if extended & 1 << 8 == 0 {
-        return false;
+    /// Returns the proof that this CPU has fast BMI2, if it has. The first
+    /// call asks the CPU. Every later call reads and compares one byte.
+    #[inline(always)]
+    fn hardware() -> Option<Hardware> {
+        match CPU.load(Ordering::Relaxed) {
+            FAST => Some(Hardware(())),
+            SLOW => None,
+            _ => detect(),
+        }
     }
 
-    // "AuthenticAMD" and "HygonGenuine"; Hygon's processors derive from the
-    // first Zen.
-    let amd = [0x6874_7541, 0x6974_6E65, 0x444D_4163];
-    let hygon = [0x6F67_7948, 0x6E65_476E, 0x656E_6975];
-    let vendor = [vendor.ebx, vendor.edx, vendor.ecx];
-    let mut family = version >> 8 & 0xF;
-    if family == 0xF {
-        family += version >> 20 & 0xFF;
+    /// Asks the CPU and remembers the answer in [`CPU`].
+    #[cold]
+    #[inline(never)]
+    fn detect() -> Option<Hardware> {
+        let fast = has_fast_bmi2();
+        CPU.store(if fast { FAST } else { SLOW }, Ordering::Relaxed);
+        fast.then_some(Hardware(()))
     }
-    // Zen 3 is family 19h.
-    !((vendor == amd || vendor == hygon) && family < 0x19)
-}
 
-macro_rules! impl_word {
-    ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
-        pub(crate) mod $w {
-            use super::{Bmi2, bmi2};
-            use crate::sealed::SealedWord;
-            use crate::soft::$w as soft;
+    /// CPUID is not available inside an SGX enclave, so trust the build.
+    #[cfg(target_env = "sgx")]
+    fn has_fast_bmi2() -> bool {
+        cfg!(target_feature = "bmi2")
+    }
 
-            #[derive(Clone, Copy, Debug)]
-            pub enum P {
-                /// Made at run time on a CPU that has fast BMI2.
-                Hardware(Bmi2, $T),
-                /// Made at compile time, or on a CPU without fast BMI2.
-                Table(soft::Table),
-            }
+    /// Asks CPUID whether the CPU has BMI2, and whether it is one of those
+    /// that have it as microcode.
+    #[cfg(not(target_env = "sgx"))]
+    fn has_fast_bmi2() -> bool {
+        #[cfg(target_arch = "x86")]
+        use core::arch::x86::{__cpuid, __cpuid_count};
+        #[cfg(target_arch = "x86_64")]
+        use core::arch::x86_64::{__cpuid, __cpuid_count};
 
-            // Not derived: a mask made at compile time and one made at run
-            // time are different variants on a CPU with fast BMI2, and must
-            // still be equal if their bits are.
+        let vendor = __cpuid(0);
+        if vendor.eax < 7 {
+            return false;
+        }
+        let version = __cpuid(1).eax;
+        let extended = __cpuid_count(7, 0).ebx;
 
-            impl PartialEq for P {
-                #[inline]
-                fn eq(&self, other: &Self) -> bool {
-                    <$T>::mask_of(self) == <$T>::mask_of(other)
-                }
-            }
+        // Bit 8 is BMI2.
+        if extended & 1 << 8 == 0 {
+            return false;
+        }
 
-            impl Eq for P {}
+        // "AuthenticAMD" and "HygonGenuine"; Hygon's processors derive from
+        // the first Zen.
+        let amd = [0x6874_7541, 0x6974_6E65, 0x444D_4163];
+        let hygon = [0x6F67_7948, 0x6E65_476E, 0x656E_6975];
+        let vendor = [vendor.ebx, vendor.edx, vendor.ecx];
+        let mut family = version >> 8 & 0xF;
+        if family == 0xF {
+            family += version >> 20 & 0xFF;
+        }
+        // Zen 3 is family 19h.
+        !((vendor == amd || vendor == hygon) && family < 0x19)
+    }
 
-            impl core::hash::Hash for P {
-                #[inline]
-                fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-                    <$T>::mask_of(self).hash(state);
-                }
-            }
+    /// What a `Mask` stores.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Prepared<T: SealedWord> {
+        /// The mask, made at run time on a CPU with fast BMI2.
+        Hardware(Hardware, T),
+        /// The table of the software implementation, made at compile time
+        /// or on a CPU without fast BMI2.
+        Software(T::Table),
+    }
 
-            #[inline(always)]
-            pub const fn from_table(table: &soft::Table) -> P {
-                P::Table(*table)
-            }
+    // Everything is inlined, so that a mask made and used in one place
+    // needs no memory, and the compiler can see which variant it is. The
+    // only call is the one that asks the CPU, which happens once.
 
-            #[inline(always)]
-            fn hardware_pdep(bmi2: Bmi2, x: $T, mask: $T) -> $T {
-                bmi2.$pdep(x as $Via, mask as $Via) as $T
-            }
-
-            #[inline(always)]
-            fn hardware_pext(bmi2: Bmi2, x: $T, mask: $T) -> $T {
-                bmi2.$pext(x as $Via, mask as $Via) as $T
-            }
-
-            // Everything is inlined, so that a mask made and used in one
-            // place needs no memory, and the compiler can see which kind it
-            // is. The only call is the one that looks at the CPU, which
-            // happens once.
-
-            impl SealedWord for $T {
-                type Prepared = P;
-
-                #[inline(always)]
-                fn prepare(mask: Self) -> P {
-                    match bmi2() {
-                        Some(bmi2) => P::Hardware(bmi2, mask),
-                        None => P::Table(soft::prep_fast(mask)),
-                    }
-                }
-
-                #[inline(always)]
-                fn mask_of(p: &P) -> Self {
-                    match p {
-                        P::Hardware(_, mask) => *mask,
-                        P::Table(table) => table.mask,
-                    }
-                }
-
-                #[inline(always)]
-                fn deposit_prepared(p: &P, x: Self) -> Self {
-                    match p {
-                        P::Hardware(bmi2, mask) => hardware_pdep(*bmi2, x, *mask),
-                        P::Table(table) => match bmi2() {
-                            Some(bmi2) => hardware_pdep(bmi2, x, table.mask),
-                            None => soft::pdep(table, x),
-                        },
-                    }
-                }
-
-                #[inline(always)]
-                fn extract_prepared(p: &P, x: Self) -> Self {
-                    match p {
-                        P::Hardware(bmi2, mask) => hardware_pext(*bmi2, x, *mask),
-                        P::Table(table) => match bmi2() {
-                            Some(bmi2) => hardware_pext(bmi2, x, table.mask),
-                            None => soft::pext(table, x),
-                        },
-                    }
-                }
+    impl<T: SealedWord> Prepared<T> {
+        /// Prepares `mask` at run time, as far as this CPU needs it.
+        #[inline(always)]
+        pub fn new(mask: T) -> Self {
+            match hardware() {
+                Some(hardware) => Self::Hardware(hardware, mask),
+                None => Self::Software(T::table(mask)),
             }
         }
-    };
-}
 
-impl_words!(impl_word);
+        /// Prepares `mask` at compile time, given its table. The CPU is
+        /// not known then, so this keeps the table.
+        #[inline(always)]
+        pub const fn from_table(_mask: T, table: T::Table) -> Self {
+            Self::Software(table)
+        }
+
+        /// Returns the mask itself.
+        #[inline(always)]
+        pub fn mask(&self) -> T {
+            match self {
+                Self::Hardware(_, mask) => *mask,
+                Self::Software(table) => T::table_mask(table),
+            }
+        }
+
+        /// Deposit, with the instruction if this CPU has it.
+        #[inline(always)]
+        pub fn deposit(&self, x: T) -> T {
+            match self {
+                Self::Hardware(hardware, mask) => T::hard_deposit(*hardware, x, *mask),
+                // A table from compile time does not say what the CPU has.
+                Self::Software(table) => match hardware() {
+                    Some(hardware) => T::hard_deposit(hardware, x, T::table_mask(table)),
+                    None => T::soft_deposit(table, x),
+                },
+            }
+        }
+
+        /// Extract, with the instruction if this CPU has it.
+        #[inline(always)]
+        pub fn extract(&self, x: T) -> T {
+            match self {
+                Self::Hardware(hardware, mask) => T::hard_extract(*hardware, x, *mask),
+                // A table from compile time does not say what the CPU has.
+                Self::Software(table) => match hardware() {
+                    Some(hardware) => T::hard_extract(hardware, x, T::table_mask(table)),
+                    None => T::soft_extract(table, x),
+                },
+            }
+        }
+    }
+
+    // Not derived: on a CPU with fast BMI2, a mask made at compile time and
+    // a mask made at run time are different variants, and must still be
+    // equal if their bits are.
+
+    impl<T: SealedWord> PartialEq for Prepared<T> {
+        #[inline]
+        fn eq(&self, other: &Self) -> bool {
+            self.mask() == other.mask()
+        }
+    }
+
+    impl<T: SealedWord> Eq for Prepared<T> {}
+
+    impl<T: SealedWord> Hash for Prepared<T> {
+        #[inline]
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            self.mask().hash(state);
+        }
+    }
+}

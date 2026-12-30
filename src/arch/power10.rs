@@ -3,8 +3,9 @@
 
 use core::arch::asm;
 
+/// Deposit, as the crate expects it of a backend.
 #[inline(always)]
-fn pdep64(x: u64, mask: u64) -> u64 {
+pub fn pdep64(_: Hardware, x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: the user promised a Power10 target; the instruction only reads
     // and writes the registers named here.
@@ -20,8 +21,9 @@ fn pdep64(x: u64, mask: u64) -> u64 {
     result
 }
 
+/// Extract, as the crate expects it of a backend.
 #[inline(always)]
-fn pext64(x: u64, mask: u64) -> u64 {
+pub fn pext64(_: Hardware, x: u64, mask: u64) -> u64 {
     let result: u64;
     // SAFETY: as in `pdep64`.
     unsafe {
@@ -36,5 +38,4 @@ fn pext64(x: u64, mask: u64) -> u64 {
     result
 }
 
-narrow_through_64!();
-impl_words!();
+required_by_build!();
