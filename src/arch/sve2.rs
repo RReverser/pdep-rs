@@ -7,15 +7,15 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Sve2
-}
+// The instructions sit in functions that enable the feature themselves, so
+// that they still assemble when inlined into a crate built without it, as
+// doctests are.
 
-#[inline(always)]
-fn pdep64(x: u64, mask: u64) -> u64 {
+#[inline]
+#[target_feature(enable = "sve2-bitperm")]
+unsafe fn bdep(x: u64, mask: u64) -> u64 {
     let result: u64;
-    // SAFETY: `sve2-bitperm` is enabled for the whole crate, and the
-    // instruction only touches the two registers named here.
+    // SAFETY: the instruction only touches the two registers named here.
     unsafe {
         asm!(
             "bdep z16.d, z16.d, z17.d",
@@ -27,10 +27,11 @@ fn pdep64(x: u64, mask: u64) -> u64 {
     result
 }
 
-#[inline(always)]
-fn pext64(x: u64, mask: u64) -> u64 {
+#[inline]
+#[target_feature(enable = "sve2-bitperm")]
+unsafe fn bext(x: u64, mask: u64) -> u64 {
     let result: u64;
-    // SAFETY: as in `pdep64`.
+    // SAFETY: as in `bdep`.
     unsafe {
         asm!(
             "bext z16.d, z16.d, z17.d",
@@ -40,6 +41,18 @@ fn pext64(x: u64, mask: u64) -> u64 {
         );
     }
     result
+}
+
+#[inline(always)]
+fn pdep64(x: u64, mask: u64) -> u64 {
+    // SAFETY: `sve2-bitperm` is enabled for the whole crate.
+    unsafe { bdep(x, mask) }
+}
+
+#[inline(always)]
+fn pext64(x: u64, mask: u64) -> u64 {
+    // SAFETY: `sve2-bitperm` is enabled for the whole crate.
+    unsafe { bext(x, mask) }
 }
 
 #[inline(always)]

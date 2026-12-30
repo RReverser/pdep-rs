@@ -9,10 +9,6 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Z17
-}
-
 /// `64 - popcount(mask)`, modulo 64: an empty mask needs no shift because the
 /// result is zero regardless.
 #[inline(always)]
@@ -20,16 +16,21 @@ fn unused_bits(mask: u64) -> u32 {
     mask.count_ones().wrapping_neg() % u64::BITS
 }
 
-#[inline(always)]
-fn pdep64(x: u64, mask: u64) -> u64 {
+// The instructions sit in functions that enable the facility themselves, so
+// that they still assemble when inlined into a crate built without it, as
+// doctests are.
+
+#[inline]
+#[target_feature(enable = "miscellaneous-extensions-4")]
+unsafe fn bdepg(x: u64, mask: u64) -> u64 {
     let result: u64;
-    // SAFETY: the facility is enabled for the whole crate, and the
-    // instruction only reads and writes the registers named here.
+    // SAFETY: the instruction only reads and writes the registers named
+    // here.
     unsafe {
         asm!(
             "bdepg {result}, {x}, {mask}",
             result = lateout(reg) result,
-            x = in(reg) x << unused_bits(mask),
+            x = in(reg) x,
             mask = in(reg) mask,
             options(pure, nomem, nostack),
         );
@@ -37,10 +38,11 @@ fn pdep64(x: u64, mask: u64) -> u64 {
     result
 }
 
-#[inline(always)]
-fn pext64(x: u64, mask: u64) -> u64 {
+#[inline]
+#[target_feature(enable = "miscellaneous-extensions-4")]
+unsafe fn bextg(x: u64, mask: u64) -> u64 {
     let result: u64;
-    // SAFETY: as in `pdep64`.
+    // SAFETY: as in `bdepg`.
     unsafe {
         asm!(
             "bextg {result}, {x}, {mask}",
@@ -50,7 +52,19 @@ fn pext64(x: u64, mask: u64) -> u64 {
             options(pure, nomem, nostack),
         );
     }
-    result >> unused_bits(mask)
+    result
+}
+
+#[inline(always)]
+fn pdep64(x: u64, mask: u64) -> u64 {
+    // SAFETY: the facility is enabled for the whole crate.
+    unsafe { bdepg(x << unused_bits(mask), mask) }
+}
+
+#[inline(always)]
+fn pext64(x: u64, mask: u64) -> u64 {
+    // SAFETY: the facility is enabled for the whole crate.
+    unsafe { bextg(x, mask) >> unused_bits(mask) }
 }
 
 #[inline(always)]

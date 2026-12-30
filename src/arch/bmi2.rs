@@ -4,10 +4,6 @@
 #[path = "bmi2_raw.rs"]
 mod raw;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Bmi2
-}
-
 macro_rules! always {
     ($($name:ident: $T:ty;)*) => {$(
         #[inline(always)]

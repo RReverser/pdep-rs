@@ -83,14 +83,6 @@ fn fast_bmi2() -> bool {
     !((vendor == amd || vendor == hygon) && family < 0x19)
 }
 
-pub(crate) fn backend() -> crate::Backend {
-    if fast() {
-        crate::Backend::Bmi2
-    } else {
-        crate::Backend::Software
-    }
-}
-
 macro_rules! width {
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {

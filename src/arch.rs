@@ -1,10 +1,6 @@
 //! No hardware support on this target: everything goes through the software
 //! implementation, and a prepared mask is its precomputed table.
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Software
-}
-
 macro_rules! width {
     ($w:ident, $T:ty) => {
         pub(crate) mod $w {

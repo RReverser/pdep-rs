@@ -3,10 +3,6 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Power10
-}
-
 #[inline(always)]
 fn pdep64(x: u64, mask: u64) -> u64 {
     let result: u64;
