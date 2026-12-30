@@ -253,7 +253,8 @@ fn mask_is_a_value() {
 }
 
 /// Whether this is an x86 CPU with BMI2 that isn't microcode, which on AMD
-/// and Hygon means Zen 3 (family 19h) or later.
+/// and Hygon means Zen 3 (family 19h) or later. The crate also asks for
+/// POPCNT, which every such CPU has.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 fn fast_bmi2() -> bool {
     #[cfg(target_arch = "x86")]
@@ -261,7 +262,9 @@ fn fast_bmi2() -> bool {
     #[cfg(target_arch = "x86_64")]
     use std::arch::x86_64::__cpuid;
 
-    if !std::arch::is_x86_feature_detected!("bmi2") {
+    if !std::arch::is_x86_feature_detected!("bmi2")
+        || !std::arch::is_x86_feature_detected!("popcnt")
+    {
         return false;
     }
     #[allow(unused_unsafe)] // Not needed on newer compilers.
