@@ -290,34 +290,50 @@ fn clmul_prefix_xor(x: u64) -> u64 {
 
 /// Defines the module `$w` for the integer `$T` of `2^$steps` bits.
 ///
-/// `$nth_one` is the `nth_one_*` function for `$T`. `$clmul` is the `cfg`
-/// condition under which `prep_fast` uses `clmul_prefix_xor`.
+/// - `$Reg` is the integer that the steps are computed in: `$T`, or a wider
+///   one where the CPU's registers are wider. Arithmetic on less than a
+///   register costs extra instructions that cut the results back to size.
+/// - `$Store` is the integer that a table keeps each of its values in:
+///   `$T` or a wider one. See [`narrow_store`].
+/// - `$nth_one` is the `nth_one_*` function for `$T`.
+/// - `$clmul` is the `cfg` condition under which `prep_fast` uses
+///   `clmul_prefix_xor`.
 macro_rules! width {
-    // Builds the table for `$mask`, with `$prefix_xor` computing
-    // `x ^ (x << 1) ^ (x << 2) ^ ...` of `$x`.
-    (@prep $T:ty, $steps:literal, $mask:ident, |$x:ident| $prefix_xor:expr) => {{
+    // Evaluates to the `moves` of the table for `$mask`, with `$prefix_xor`
+    // computing `x ^ (x << 1) ^ (x << 2) ^ ...` of `$x`.
+    (@moves $Store:ty, $Reg:ty, $steps:expr, $mask:ident, |$x:ident| $prefix_xor:expr) => {{
         let mut moves = [0; $steps];
-        let mut m = $mask;
+        let mut m = $mask as $Reg;
         // Bits that still have to move: those with a 0 in the mask
         // immediately to their right...
-        let mut mk = !m << 1;
+        let mut mk = (!$mask << 1) as $Reg;
         let mut i = 0;
         while i < $steps {
             // ...an odd number of times: these move by 2^i in this step.
+            // Above the width of `$T` this has bits that mean nothing; `m`
+            // and `mk` have none there, and so remove them.
             let mp = {
                 let $x = mk;
                 $prefix_xor
             };
             let mv = mp & m;
-            moves[i] = mv;
+            moves[i] = mv as $Store;
             m = (m ^ mv) | (mv >> (1 << i));
             mk &= !mp;
             i += 1;
         }
-        Table { mask: $mask, moves }
+        moves
     }};
 
-    ($w:ident, $T:ty, $steps:literal, $nth_one:ident, $clmul:meta) => {
+    (
+        $w:ident,
+        $T:ty,
+        $Reg:ty,
+        $Store:ty,
+        $steps:literal,
+        $nth_one:ident,
+        $clmul:meta
+    ) => {
         /// The software implementation for one width. The
         /// [module above](super) lists the items.
         pub mod $w {
@@ -327,16 +343,16 @@ macro_rules! width {
             /// A mask with the work on it done.
             #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
             pub struct Table {
-                mask: $T,
+                mask: $Store,
                 /// `moves[i]` has the bits of the mask that move right by
                 /// `2^i` when compressing.
-                moves: [$T; $steps],
+                moves: [$Store; $steps],
             }
 
             /// Makes the table for `mask`.
             #[inline]
             pub const fn prep(mask: $T) -> Table {
-                width!(@prep $T, $steps, mask, |x| {
+                let moves = width!(@moves $Store, $Reg, $steps, mask, |x| {
                     let mut x = x;
                     let mut shift = 1;
                     while shift < <$T>::BITS {
@@ -344,7 +360,11 @@ macro_rules! width {
                         shift <<= 1;
                     }
                     x
-                })
+                });
+                Table {
+                    mask: mask as $Store,
+                    moves,
+                }
             }
 
             /// Like [`prep`], but not `const`, and so free to use a
@@ -352,7 +372,13 @@ macro_rules! width {
             #[cfg($clmul)]
             #[inline(always)]
             pub fn prep_fast(mask: $T) -> Table {
-                width!(@prep $T, $steps, mask, |x| super::clmul_prefix_xor(x as u64) as $T)
+                let moves = width!(@moves $Store, $Reg, $steps, mask, |x| {
+                    super::clmul_prefix_xor(x as u64) as $Reg
+                });
+                Table {
+                    mask: mask as $Store,
+                    moves,
+                }
             }
 
             /// Like [`prep`], but not `const`. This build has nothing
@@ -366,34 +392,34 @@ macro_rules! width {
             /// Returns the mask that `table` was made from.
             #[inline(always)]
             pub const fn mask(table: &Table) -> $T {
-                table.mask
+                table.mask as $T
             }
 
             /// Moves the bits of `x` under the mask to the low bits.
             #[inline]
             pub const fn pext(table: &Table, x: $T) -> $T {
-                let mut x = x & table.mask;
+                let mut x = x as $Reg & table.mask as $Reg;
                 let mut i = 0;
                 while i < $steps {
-                    let moved = x & table.moves[i];
+                    let moved = x & table.moves[i] as $Reg;
                     x = (x ^ moved) | (moved >> (1 << i));
                     i += 1;
                 }
-                x
+                x as $T
             }
 
             /// Moves the low bits of `x` to the set bits of the mask. It
             /// is `pext` with the steps undone in reverse order.
             #[inline]
             pub const fn pdep(table: &Table, x: $T) -> $T {
-                let mut x = x;
+                let mut x = x as $Reg;
                 let mut i = $steps;
                 while i > 0 {
                     i -= 1;
-                    let mv = table.moves[i];
+                    let mv = table.moves[i] as $Reg;
                     x = (x & !mv) | ((x << (1 << i)) & mv);
                 }
-                x & table.mask
+                (x & table.mask as $Reg) as $T
             }
 
             /// Returns the position of the `n`th set bit of `x`, counting
@@ -406,15 +432,44 @@ macro_rules! width {
     };
 }
 
-// A carry-less multiplication only beats the plain shifts on wider words.
-width!(w8, u8, 3, nth_one_u8, any());
-width!(w16, u16, 4, nth_one_u16, any());
+/// The integers that the tables for 8 and 16 bits keep each value in.
+///
+/// Arm computes in 32 bits or more. When a table has narrower values, the
+/// compiler adds an instruction to every step that cuts the result back to
+/// that width. Values of 32 bits avoid this instruction.
+#[cfg(any(target_arch = "arm", target_arch = "aarch64"))]
+mod narrow_store {
+    pub type U8 = u32;
+    pub type U16 = u32;
+}
 
-/// [`width`] for a width that is worth a carry-less multiplication.
+/// The integers that the tables for 8 and 16 bits keep each value in: the
+/// integers themselves, which make the smallest tables.
+#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+mod narrow_store {
+    pub type U8 = u8;
+    pub type U16 = u16;
+}
+
+// A carry-less multiplication only beats the plain shifts on wider words.
+width!(w8, u8, u32, super::narrow_store::U8, 3, nth_one_u8, any());
+width!(
+    w16,
+    u16,
+    u32,
+    super::narrow_store::U16,
+    4,
+    nth_one_u16,
+    any()
+);
+
+/// `width!` for a width that is worth a carry-less multiplication.
 macro_rules! wide {
     ($w:ident, $T:ty, $steps:literal, $nth_one:ident) => {
         width!(
             $w,
+            $T,
+            $T,
             $T,
             $steps,
             $nth_one,
