@@ -9,7 +9,7 @@ mod raw;
 
 /// Proof that this CPU has BMI2 and executes it natively. Only [`cpu`] and
 /// [`detect`] make one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Bmi2(());
 
 macro_rules! instructions {
@@ -119,12 +119,32 @@ macro_rules! width {
             use super::{Bmi2, bmi2};
             use crate::soft::$w as soft;
 
-            #[derive(Clone, Copy)]
+            #[derive(Clone, Copy, Debug)]
             pub enum P {
                 /// Made at run time on a CPU that has fast BMI2.
                 Hardware(Bmi2, $T),
                 /// Made at compile time, or on a CPU without fast BMI2.
                 Table(soft::Table),
+            }
+
+            // Not derived: a mask made at compile time and one made at run
+            // time are different variants on a CPU with fast BMI2, and must
+            // still be equal if their bits are.
+
+            impl PartialEq for P {
+                #[inline]
+                fn eq(&self, other: &Self) -> bool {
+                    mask(self) == mask(other)
+                }
+            }
+
+            impl Eq for P {}
+
+            impl core::hash::Hash for P {
+                #[inline]
+                fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+                    mask(self).hash(state);
+                }
             }
 
             // Everything is inlined, so that a mask made and used in one

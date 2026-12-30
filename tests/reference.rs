@@ -203,9 +203,9 @@ fn mask_is_a_value() {
     let converted = SoftwareMask::new(0xF0F0_u32).to_mask();
     assert_eq!(mask, converted);
     assert_ne!(mask, Mask::new(0x0F0F));
-    assert_eq!(format!("{mask:?}"), "Mask(61680)");
-    assert_eq!(format!("{mask:x?}"), "Mask(f0f0)");
-    assert_eq!(format!("{converted:x?}"), "Mask(f0f0)");
+    // What else `Debug` shows depends on the backend.
+    assert!(format!("{mask:x?}").contains("f0f0"));
+    assert!(format!("{converted:x?}").contains("f0f0"));
     assert!(HashSet::from([mask]).contains(&converted));
 
     let constant = SoftwareMask::new(0xF0F0_u32);

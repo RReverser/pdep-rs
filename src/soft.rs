@@ -80,7 +80,7 @@ macro_rules! width {
         pub mod $w {
             /// A mask and, for each power of two, which of the mask bits
             /// move right by that far when compressing.
-            #[derive(Clone, Copy)]
+            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
             pub struct Table {
                 pub(crate) mask: $T,
                 pub(crate) moves: [$T; $steps],

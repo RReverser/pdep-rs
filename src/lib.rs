@@ -2,7 +2,7 @@
 #![doc = include_str!("../README.md")]
 
 use core::fmt;
-use core::hash::{Hash, Hasher};
+use core::hash::Hash;
 
 /// Defines, in a hardware backend that has `pdep32`, `pext32`, `pdep64` and
 /// `pext64`, what `arch.rs` defines for the software one. Here a prepared
@@ -175,7 +175,7 @@ mod sealed {
 pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
     /// What a [`Mask`] of this type stores.
     #[doc(hidden)]
-    type Prepared: Copy;
+    type Prepared: Copy + Eq + Hash + fmt::Debug;
 
     #[doc(hidden)]
     fn prepare(mask: Self) -> Self::Prepared;
@@ -210,7 +210,7 @@ pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
 ///
 /// A mask that is known at compile time can be prepared at compile time too,
 /// with `Mask::<T>::new_const`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Mask<T: Word>(T::Prepared);
 
 impl<T: Word> Mask<T> {
@@ -257,28 +257,6 @@ impl<T: Word> Mask<T> {
     #[must_use]
     pub fn extract(&self, x: T) -> T {
         T::extract_prepared(&self.0, x)
-    }
-}
-
-impl<T: Word> fmt::Debug for Mask<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Mask").field(&self.get()).finish()
-    }
-}
-
-impl<T: Word> PartialEq for Mask<T> {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.get() == other.get()
-    }
-}
-
-impl<T: Word> Eq for Mask<T> {}
-
-impl<T: Word> Hash for Mask<T> {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.get().hash(state);
     }
 }
 
