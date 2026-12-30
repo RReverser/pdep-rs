@@ -732,45 +732,44 @@ macro_rules! halves {
         }
     };
 
-    // Each step on both halves at once, as the two halves of a `$T`. No
-    // step moves a bit out of its half, so a shift of the `$T` is right for
-    // both.
+    // Each step on one half and then on the other, which needs the halves
+    // to be made by `width!`.
     //
     // This is for a CPU that mostly runs instructions in order, two at a
     // time. The compiler puts the instructions of a step for the two
     // halves next to each other, and such a CPU runs them as a pair. It
     // could not pair the steps of one half, which wait for each other.
     (@steps together, $T:ty, $half:ident, $Half:ty) => {
-        /// Returns `moves[i]` of the two halves as one integer.
-        #[inline(always)]
-        const fn moves(table: &Table, i: usize) -> $T {
-            table.lo.moves[i] as $T | (table.hi.moves[i] as $T) << HALF
-        }
-
         /// Moves the bits of `x` under the mask to the low bits.
         #[inline]
         pub const fn pext(table: &Table, x: $T) -> $T {
-            let mut x = x & mask(table);
+            let mut lo = x as $Half & $half::mask(&table.lo);
+            let mut hi = (x >> HALF) as $Half & $half::mask(&table.hi);
             let mut i = 0;
             while i < table.lo.moves.len() {
-                let moved = x & moves(table, i);
-                x = (x ^ moved) | (moved >> (1 << i));
+                let moved_lo = lo & table.lo.moves[i] as $Half;
+                let moved_hi = hi & table.hi.moves[i] as $Half;
+                lo = (lo ^ moved_lo) | (moved_lo >> (1 << i));
+                hi = (hi ^ moved_hi) | (moved_hi >> (1 << i));
                 i += 1;
             }
-            join(x as $Half, (x >> HALF) as $Half, table.lo_ones)
+            join(lo, hi, table.lo_ones)
         }
 
         /// Moves the low bits of `x` to the set bits of the mask.
         #[inline]
         pub const fn pdep(table: &Table, x: $T) -> $T {
-            let mut x = x as $Half as $T | (high_half(x, table.lo_ones) as $T) << HALF;
+            let mut lo = x as $Half;
+            let mut hi = high_half(x, table.lo_ones);
             let mut i = table.lo.moves.len();
             while i > 0 {
                 i -= 1;
-                let mv = moves(table, i);
-                x = (x & !mv) | ((x << (1 << i)) & mv);
+                let mv_lo = table.lo.moves[i] as $Half;
+                let mv_hi = table.hi.moves[i] as $Half;
+                lo = (lo & !mv_lo) | ((lo << (1 << i)) & mv_lo);
+                hi = (hi & !mv_hi) | ((hi << (1 << i)) & mv_hi);
             }
-            x & mask(table)
+            (lo & $half::mask(&table.lo)) as $T | ((hi & $half::mask(&table.hi)) as $T) << HALF
         }
     };
 
@@ -930,8 +929,7 @@ macro_rules! halves {
     };
 }
 
-// 32-bit Arm cores mostly run instructions in order, and a shift of two
-// registers by a constant costs Arm no more than two shifts of one.
+// 32-bit Arm cores mostly run instructions in order.
 #[cfg(target_arch = "arm")]
 halves!(w64, u64, w32, u32, together);
 #[cfg(not(any(
