@@ -181,26 +181,33 @@ pub enum Width {
     W128,
 }
 
-/// Returns `a` as the type that it already is, under another name.
+/// Returns `a` as another integer of the same size.
 ///
 /// `const` code cannot call trait methods, so a `const fn` that takes any
 /// [`Word`] has no other way to get to the integer that the word is.
+const fn word<A: Word, B: Word>(a: A) -> B {
+    assert!(size_of::<A>() == size_of::<B>());
+    // SAFETY: `Word` is sealed and only unsigned integers implement it. Any
+    // bits are a valid value of an integer, and the sizes are equal.
+    unsafe { core::mem::transmute_copy(&a) }
+}
+
+/// Returns `prepared` as what a [`Mask<T>`] stores.
 ///
 /// # Safety
 ///
-/// `A` and `B` are the same type, or `usize` and the integer of its width.
-const unsafe fn same<A: Copy, B: Copy>(a: A) -> B {
-    assert!(size_of::<A>() == size_of::<B>());
-    // SAFETY: the caller promises it.
-    unsafe { core::mem::transmute_copy(&a) }
+/// `P` is `T::Prepared`.
+const unsafe fn prepared<P: Copy, T: Word>(prepared: P) -> T::Prepared {
+    assert!(size_of::<P>() == size_of::<T::Prepared>());
+    // SAFETY: the caller promises that this is a copy to the same type.
+    unsafe { core::mem::transmute_copy(&prepared) }
 }
 
 /// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
 /// the software implementation's module for the integer that `$T` is.
 ///
-/// Inside `$body`, [`same`] is sound between `$T` and the integer of those
-/// modules, and between `$w::P` and `$T::Prepared`: `Word` is sealed, and
-/// its implementations set `WIDTH` to match both.
+/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, and its
+/// implementations set `WIDTH` and `Prepared` from the same module.
 macro_rules! by_width {
     ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
         by_width!(@match $T, $w, $soft, $body,
@@ -378,20 +385,20 @@ impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn deposit(&self, x: T) -> T {
-        by_width!(T, |w, soft| {
-            // SAFETY: see `by_width`.
-            unsafe { same(soft::pdep(&soft::prep(same(self.0)), same(x))) }
-        })
+        by_width!(T, |w, soft| word(soft::pdep(
+            &soft::prep(word(self.0)),
+            word(x)
+        )))
     }
 
     /// Same as [`Mask::extract`].
     #[inline]
     #[must_use]
     pub const fn extract(&self, x: T) -> T {
-        by_width!(T, |w, soft| {
-            // SAFETY: see `by_width`.
-            unsafe { same(soft::pext(&soft::prep(same(self.0)), same(x))) }
-        })
+        by_width!(T, |w, soft| word(soft::pext(
+            &soft::prep(word(self.0)),
+            word(x)
+        )))
     }
 
     /// Prepares this mask for use at run time on any CPU.
@@ -399,8 +406,9 @@ impl<T: Word> SoftwareMask<T> {
     #[must_use]
     pub const fn to_mask(&self) -> Mask<T> {
         by_width!(T, |w, soft| {
-            // SAFETY: see `by_width`.
-            Mask(unsafe { same(w::from_table(&soft::prep(same(self.0)))) })
+            let table = soft::prep(word(self.0));
+            // SAFETY: `w::P` is `T::Prepared`, see `by_width`.
+            Mask(unsafe { prepared::<w::P, T>(w::from_table(&table)) })
         })
     }
 }
