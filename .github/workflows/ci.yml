@@ -15,4 +15,5 @@ jobs:
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test
+      # The output says which backend the job ended up testing.
+      - run: cargo test -- --nocapture

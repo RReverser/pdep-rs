@@ -213,6 +213,8 @@ fn mask_size() {
 /// Lets a test run assert that it got the backend it meant to test.
 #[test]
 fn expected_backend() {
+    // Shown by `cargo test -- --nocapture`.
+    println!("backend: {:?}", Backend::active());
     if let Ok(expected) = std::env::var("PDEP_EXPECT_BACKEND") {
         assert_eq!(format!("{:?}", Backend::active()), expected);
     }
