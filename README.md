@@ -171,6 +171,10 @@ that work as a small table:
   IBM Z needs `vector`, enabled in the build. AArch64 uses it for `u64` and
   `u128` only. For `u8`, `Mask::new` reads the table from a fixed set of all
   256.
+
+  Rust 1.101 enables `aes` by default on the Apple AArch64 targets only. The
+  Linux, Android and Windows AArch64 targets need
+  `-C target-feature=+aes`, which nearly every 64-bit Arm CPU supports.
 - `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple
