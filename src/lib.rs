@@ -196,7 +196,7 @@ mod sealed {
     }
 }
 
-use sealed::SealedWord;
+use sealed::{SealedWord, Value};
 
 /// Returns `a` as the type that it already is, under another name.
 ///
