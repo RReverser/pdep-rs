@@ -741,7 +741,7 @@ macro_rules! halves {
     // could not pair the steps of one half, which wait for each other.
     (@steps together, $T:ty, $half:ident, $Half:ty) => {
         /// Moves the bits of `x` under the mask to the low bits.
-        #[inline]
+        #[inline(always)]
         pub const fn pext(table: &Table, x: $T) -> $T {
             let mut lo = x as $Half & $half::mask(&table.lo);
             let mut hi = (x >> HALF) as $Half & $half::mask(&table.hi);
@@ -757,7 +757,7 @@ macro_rules! halves {
         }
 
         /// Moves the low bits of `x` to the set bits of the mask.
-        #[inline]
+        #[inline(always)]
         pub const fn pdep(table: &Table, x: $T) -> $T {
             let mut lo = x as $Half;
             let mut hi = high_half(x, table.lo_ones);
