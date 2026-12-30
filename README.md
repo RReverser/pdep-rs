@@ -1,40 +1,42 @@
 # pdep
 
-Parallel bit deposit and extract (PDEP and PEXT) for every Rust target, as a
-single instruction wherever the CPU has a fast one.
+Parallel bit deposit and extract (PDEP and PEXT) for every Rust target. Where
+the CPU has a fast instruction for them, the crate uses it.
 
 ## What they do
 
-Both take a value and a mask, and the mask marks some bit positions.
+Both take a value and a mask. The 1 bits of the mask mark some bit positions.
 
-**Extract** (`pext`) picks the bits of the value at the marked positions and
-packs them together at the bottom, keeping their order. The bits at unmarked
-positions are dropped.
+**Extract** (`pext`) takes the bits of the value at the marked positions and
+moves them to the low end of the result, in the same order. All other bits of
+the value are dropped.
 
 ![pext: the bits of abcdefgh at the positions set in the mask 01101001 (b, c, e and h) move down to the low end of the result, 0000bceh.](https://raw.githubusercontent.com/RReverser/pdep-rs/main/docs/pext.svg)
 
-**Deposit** (`pdep`) is the way back: it takes bits from the bottom of the
-value, as many as there are marked positions, and spreads them out to those
-positions, keeping their order. The unmarked positions get zeros, and the
-rest of the value is dropped.
+**Deposit** (`pdep`) does the opposite. It takes bits from the low end of the
+value, one for each marked position, and moves them to the marked positions,
+in the same order. All other bits of the result are zero.
 
 ![pdep: the low four bits of abcdefgh (e, f, g and h) move up to the positions set in the mask 01101001, giving 0ef0g00h.](https://raw.githubusercontent.com/RReverser/pdep-rs/main/docs/pdep.svg)
 
-With a mask of one contiguous run, these are the familiar "shift and mask"
-for reading and writing a
-[bit field](https://en.wikipedia.org/wiki/Bit_field). The point is that the
-marked positions can be anywhere, and the cost stays the same. Some things
-that makes cheap:
+When the marked bits are all next to each other, you don't need these
+operations. Extract is then `(value & mask) >> n`, and deposit is
+`(value << n) & mask`, where `n` is the position of the lowest marked bit.
+This is the usual way to read and write a
+[bit field](https://en.wikipedia.org/wiki/Bit_field). `pext` and `pdep` do
+the same job when the marked bits are in any positions, with gaps between
+them, and they take the same time whatever the mask is. Some uses:
 
-- reading or writing a field that is split into several pieces, or several
-  fields at once;
-- interleaving the bits of coordinates into a
-  [Morton code](https://en.wikipedia.org/wiki/Z-order_curve), and separating
-  them again;
-- turning the squares a chess piece can be blocked on into a dense table
-  index ([PEXT bitboards](https://www.chessprogramming.org/BMI2#PEXTBitboards));
-- finding the n-th set bit of a word: deposit `1 << n` into the word, and
-  count the trailing zeros of the result.
+- read or write a field that is split into several parts, or several fields
+  in one step;
+- mix the bits of two coordinates into a
+  [Morton code](https://en.wikipedia.org/wiki/Z-order_curve), and split them
+  again;
+- in chess programs, turn the squares that can block a piece into a small
+  table index
+  ([PEXT bitboards](https://www.chessprogramming.org/BMI2#PEXTBitboards));
+- find the n-th 1 bit of a word: deposit `1 << n` with the word as the mask,
+  then count the trailing zeros of the result.
 
 ## Usage
 
@@ -58,22 +60,25 @@ fn interleave(x: u32, y: u32) -> u64 {
 assert_eq!(interleave(0b0011, 0b0101), 0b0010_0111);
 ```
 
-`ParallelBits` adds `pdep` and `pext` to `u8`, `u16`, `u32`, `u64`, `u128`
-and `usize`. `Mask<T>` is a mask prepared for repeated use, with `deposit` and
-`extract`: make one with `Mask::new` in a constant and with `Mask::from` at
-run time. A constant mask also has `deposit_const` and `extract_const`, for
-computing tables at compile time. The crate is `no_std` and has no
-dependencies.
+- `ParallelBits` adds the `pdep` and `pext` methods to `u8`, `u16`, `u32`,
+  `u64`, `u128` and `usize`.
+- `Mask<T>` is a mask that is prepared once and used many times. Its methods
+  are `deposit` and `extract`. Make one with `Mask::new` in a constant, and
+  with `Mask::from` at run time.
+- `deposit_const` and `extract_const` are the same operations as `const fn`.
+  Use them to compute tables at compile time.
+
+The crate is `no_std` and has no dependencies.
 
 ## Backends
 
 | Target | Used when | Instructions | Tested |
 | --- | --- | --- | --- |
-| x86, x86-64 | the CPU has fast BMI2, checked at run time | [`PDEP`, `PEXT`][intel] | on hardware; the check under QEMU as Zen 1, Zen 3, Haswell and Nehalem |
-| AArch64 | built with `sve2-bitperm` | [`BDEP`][arm-bdep], [`BEXT`][arm-bext] | on hardware |
-| PowerPC64 | built with `--cfg pdep_power10` | [`PDEPD`, `PEXTD`][power] | under QEMU |
-| s390x | built with `miscellaneous-extensions-4` (z17) | [`BDEPG`, `BEXTG`][z] | assembled only, never run |
-| anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; builds for WebAssembly |
+| x86, x86-64 | the CPU has fast BMI2 (checked at run time) | [`PDEP`, `PEXT`][intel] | on real CPUs; the check also in QEMU as Zen 1, Zen 3, Haswell and Nehalem |
+| AArch64 | built with `sve2-bitperm` | [`BDEP`][arm-bdep], [`BEXT`][arm-bext] | on a real CPU |
+| PowerPC64 | built with `--cfg pdep_power10` | [`PDEPD`, `PEXTD`][power] | in QEMU |
+| s390x | built with `miscellaneous-extensions-4` (z17) | [`BDEPG`, `BEXTG`][z] | compiled only, never run |
+| anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; WebAssembly is compiled only |
 
 [intel]: https://cdrdv2-public.intel.com/671110/325383-sdm-vol-2abcd.pdf "Intel 64 and IA-32 Architectures Software Developer's Manual, volume 2"
 [arm-bdep]: https://developer.arm.com/documentation/ddi0602/2021-06/SVE-Instructions/BDEP--Scatter-lower-bits-into-positions-selected-by-bitmask-
@@ -83,106 +88,112 @@ dependencies.
 
 ### x86
 
-AMD processors before Zen 3 (Excavator, Zen, Zen+, Zen 2, and Hygon's
-derivatives) have
+Some CPUs have
 [BMI2](https://en.wikipedia.org/wiki/X86_Bit_manipulation_instruction_set#BMI2)
-but implement `PDEP` and `PEXT` in slow
+but run `PDEP` and `PEXT` very slowly, in
 [microcode](https://en.wikipedia.org/wiki/Microcode)
-([measurements](https://uops.info/table.html)), so having the feature is not
-a reason to use it. The crate therefore looks at
-the CPU the first time it is used, and takes the software backend if BMI2 is
-missing or the CPU is one of those. This works the same whether or not the
-build enables `bmi2`, so an ordinary build gets the instructions too, as a
-call.
+([measurements](https://uops.info/table.html)). These are the AMD CPUs before
+Zen 3 (Excavator, Zen, Zen+ and Zen 2) and the Hygon CPUs based on them. So
+it is not enough to know that the CPU has BMI2.
 
-Afterwards each operation reads one byte, compares it and takes a
-well-predicted branch. The byte is a relaxed atomic, which on x86 is a plain
-load with no locking.
+The crate checks the CPU the first time you call it. It uses the instructions
+only if the CPU has BMI2 and is not one of the slow ones. Otherwise it uses
+the software backend. You don't have to build with `bmi2` for this: a normal
+build uses the instructions too.
 
-The check disappears completely, leaving the bare instruction, in builds that
-cannot run on the slow processors anyway: those that enable `bmi2` together
-with `vaes`, `vpclmulqdq` or `avx512f`, none of which AMD had before Zen 3.
-`-C target-cpu=native` on Zen 3 or later, or on Intel from Ice Lake, is such
-a build, and so is `-C target-cpu=x86-64-v4`.
+After the first call, each operation reads one byte and takes a branch that
+the CPU predicts well. The byte is an atomic with relaxed ordering. On x86
+that is a normal load with no lock.
+
+Some builds can never run on the slow CPUs: those that enable `bmi2` and also
+`vaes`, `vpclmulqdq` or `avx512f`, which AMD did not have before Zen 3. In
+these builds there is no check, only the instruction. Examples are
+`-C target-cpu=native` on Zen 3 or later, or on Intel from Ice Lake, and
+`-C target-cpu=x86-64-v4`.
 
 ### Other architectures
 
-Elsewhere the backend is picked at compile time from the target features the
-crate is built with, the way the `wide` crate picks its SIMD backend. To
-enable one, tell rustc what the CPU can do, for example in
-`.cargo/config.toml`:
+On other architectures the backend is chosen at compile time, from the target
+features the crate is built with. The `wide` crate chooses its SIMD backend
+the same way. To get the instructions, tell rustc what the CPU has, for
+example in `.cargo/config.toml`:
 
 ```toml
 [build]
 rustflags = ["-C", "target-cpu=native"]
 ```
 
-- **AArch64**: name the feature with `-C target-feature=+sve2-bitperm`.
-  `target-cpu=native` may leave it out even on a CPU that has it, as it does
-  on the
+- **AArch64**: pass `-C target-feature=+sve2-bitperm`. `target-cpu=native`
+  is not always enough, even on a CPU that has the feature. For example, Rust
+  1.101 does not turn it on for the
   [Neoverse V3](https://www.arm.com/products/silicon-ip-cpu/neoverse/neoverse-v3)
-  of GitHub's Arm runners with Rust 1.101. The instructions are vector ones, so the values also move to vector registers
-  and back.
-- **Power10** has to be requested with `--cfg pdep_power10` in `RUSTFLAGS`,
-  next to `-C target-cpu=pwr10`, because stable Rust does not expose PowerPC
-  target features to conditional compilation. On nightly, the
-  `power10-vector` feature selects it too. This backend also needs a compiler
-  with stable inline assembly for PowerPC: Rust 1.101 has it, while 1.85,
-  the minimum for the rest of the crate, does not.
-- **z17** code has not been executed: no emulator available to this crate's
-  tests implements the facility yet. The instructions pack bits at the most
-  significant end, so the crate adds the same shifts GCC emits for
-  `__builtin_bitcompressg` and `__builtin_bitexpandg`, and the generated
-  code matches GCC's. Run the tests on real hardware before relying on it.
+  in GitHub's Arm runners. These are vector instructions, so each call also
+  moves the values to vector registers and back.
+- **Power10**: pass `--cfg pdep_power10` in `RUSTFLAGS`, together with
+  `-C target-cpu=pwr10`. The extra flag is needed because stable Rust does
+  not let a crate see PowerPC target features. On nightly, the
+  `power10-vector` feature also works. This backend needs inline assembly for
+  PowerPC, which Rust 1.101 has and Rust 1.85 does not. The rest of the crate
+  works with 1.85.
+- **z17**: this code has never been run, because no emulator that the tests
+  can use has these instructions yet. They put the bits at the high end, not
+  the low end, so the crate adds a shift. GCC does the same for
+  `__builtin_bitcompressg` and `__builtin_bitexpandg`, and the crate's
+  machine code matches GCC's. Run the tests on a real z17 before you depend
+  on it.
 
-A function with its own `#[target_feature]` attribute does not change the
-choice: it gets whatever the crate was compiled with.
+A `#[target_feature]` attribute on your own function does not change the
+backend. The backend depends only on how the crate itself is compiled.
 
 ## Prepared masks
 
-Where the build is certain to use the instructions (everything in the table
-above except x86 with the run-time check), `Mask<T>` is the mask and nothing
-else, and `MASK.extract(x)` is the same single instruction as `x.pext(mask)`.
+On the backends that always use the instructions (all rows of the table
+except the last, and except x86 with the run-time check), `Mask<T>` holds
+only the mask. `MASK.extract(x)` is the same one instruction as
+`x.pext(mask)`.
 
-Everywhere else it is what makes the software backend usable. That backend
-uses the compress and expand networks from
-[*Hacker's Delight*](https://en.wikipedia.org/wiki/Hacker%27s_Delight), where nearly
-all the work depends on the mask alone, and `Mask` does that part once:
+On the software backend, `Mask<T>` is what makes the operations fast. The
+software method comes from
+[*Hacker's Delight*](https://en.wikipedia.org/wiki/Hacker%27s_Delight)
+(compress and expand). Most of its work depends only on the mask, so `Mask`
+does that work once and stores the result in a small table:
 
-- `Mask::extract` and `Mask::deposit` are a fixed sequence of about 30
-  simple instructions for 64 bits, with no branches and no dependence on the
-  data. If the mask is a constant, the compiler folds the table into the code
-  and drops the steps that mask doesn't need.
-- `x.pext(mask)` and `x.pdep(mask)` have to redo the preparation on every
-  call. They use a [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product) for it where the target has one
-  (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or `zbkc` on RISC-V), but
-  they remain an order of magnitude slower than a prepared mask.
+- `Mask::extract` and `Mask::deposit` then run a fixed list of about 30
+  simple instructions for 64 bits. There are no branches, and the time does
+  not depend on the data. If the mask is a constant, the compiler builds the
+  table into the code and removes the steps that this mask does not need.
+- `x.pext(mask)` and `x.pdep(mask)` must build the table on every call. They
+  use a
+  [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
+  for this if the target has one (`pclmulqdq` on x86-64, `aes` on AArch64,
+  `zbc` or `zbkc` on RISC-V). They are still several times slower than a
+  prepared mask.
 
-Such a `Mask<T>` stores the table next to the mask, so it is 7 times the
-size of `T` for 64 and 128 bits, and less for narrower types. On x86,
-`Mask::from` leaves the table empty when the CPU is going to use the
-instructions.
+With the table, a `Mask<T>` is 7 times the size of `T` for 64 and 128 bits,
+and smaller for narrower types. On x86, `Mask::from` leaves the table empty
+if the CPU is going to use the instructions.
 
-For a rough idea, on one 2.3 GHz Xeon, 64-bit operations in a loop took:
+For a rough idea of the difference, these are times for 64-bit `pext` on one
+x86-64 server CPU, compared with the BMI2 instruction behind the run-time
+check:
 
-| | ns |
+| | time |
 | --- | --- |
-| BMI2, no check | 0.3 |
-| BMI2 behind the run-time check | 0.4 to 0.5 |
-| software, prepared mask | 1.3 |
-| software, new mask on every call | 10 to 15 |
-| a bit-by-bit loop | 10 to 25 |
+| BMI2 instruction | 1× |
+| software, prepared mask | 4× to 6× |
+| software, new mask on every call | about 30× |
 
 ## Naming
 
-The operations go by many names: `pdep` and `pext` on x86 and PowerPC, `bdep`
-and `bext` on Arm and IBM Z, expand and compress in *Hacker's Delight*,
-scatter and gather elsewhere. The standard library has them on nightly as
+These operations have many names: `pdep` and `pext` on x86 and PowerPC,
+`bdep` and `bext` on Arm and IBM Z, expand and compress in *Hacker's
+Delight*, and scatter and gather in other places. The nightly standard
+library has them as
 [`deposit_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.deposit_bits)
 and
 [`extract_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.extract_bits).
-This crate uses the x86 names, the ones most existing material is written with, for the integer methods, and plain
-`deposit` and `extract` on `Mask`.
+This crate uses the x86 names for the integer methods, because most existing
+text uses them, and `deposit` and `extract` for the methods of `Mask`.
 
 ## License
 
