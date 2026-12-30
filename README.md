@@ -17,10 +17,13 @@ the marked positions, in order. Other result bits are zero.
 
 ![pdep: the low four bits of abcdefgh (e, f, g and h) move up to the positions set in the mask 01101001, giving 0ef0g00h.](https://raw.githubusercontent.com/RReverser/pdep-rs/main/docs/pdep.svg)
 
-For adjacent marked bits this is an ordinary
-[bit field](https://en.wikipedia.org/wiki/Bit_field) access:
-`(value & mask) >> n` to extract and `(value << n) & mask` to deposit. `pext`
-and `pdep` also handle marked bits with gaps, at the same cost for any mask.
+Adjacent marked bits don't need `pext` or `pdep`. A shift and an AND do the
+same job, as in any [bit field](https://en.wikipedia.org/wiki/Bit_field)
+access: `(value & mask) >> n` to extract and `(value << n) & mask` to
+deposit.
+
+But a shift cannot close gaps between marked bits. `pext` and `pdep` can, and
+they cost the same for any mask.
 
 Uses:
 
