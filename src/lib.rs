@@ -126,6 +126,8 @@ macro_rules! required_by_build {
 mod arch;
 mod soft;
 
+use core::hint::select_unpredictable;
+
 /// Deposit for `u128`, with the 64-bit instruction on each half of the
 /// mask.
 ///
@@ -187,16 +189,14 @@ macro_rules! nth_one_by_halves {
         fn $name(hardware: arch::Hardware, x: $T, n: u32) -> u32 {
             let lo = x as $Half;
             let in_lo = lo.count_ones();
-            // One expression for both halves, so that the compiler selects
-            // the half rather than branches.
-            let (half, n, start) = if n < in_lo {
-                (lo, n, 0)
-            } else {
-                ((x >> <$Half>::BITS) as $Half, n - in_lo, <$Half>::BITS)
-            };
+            // Which half it is depends on the data, and a branch on it
+            // would often be predicted wrong.
+            let is_lo = n < in_lo;
+            let half = select_unpredictable(is_lo, lo, (x >> <$Half>::BITS) as $Half);
+            let n = select_unpredictable(is_lo, n, n.wrapping_sub(in_lo));
             // The width of a half for "no such bit" in the high half
             // becomes the width of `$T`.
-            start + $nth_one(hardware, half, n)
+            select_unpredictable(is_lo, 0, <$Half>::BITS) + $nth_one(hardware, half, n)
         }
     };
 }

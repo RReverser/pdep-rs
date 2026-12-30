@@ -675,6 +675,7 @@ macro_rules! halves {
         /// The [module above](super) lists the items.
         pub mod $w {
             use super::$half;
+            use core::hint::select_unpredictable;
 
             /// The integer of this width.
             pub type Int = $T;
@@ -782,15 +783,15 @@ macro_rules! halves {
             pub fn nth_one(x: $T, n: u32) -> u32 {
                 let lo = x as $Half;
                 let in_lo = lo.count_ones();
-                // A select, as in `nth_one_u16`.
-                let (half, n, start) = if n < in_lo {
-                    (lo, n, 0)
-                } else {
-                    ((x >> HALF) as $Half, n - in_lo, HALF)
-                };
+                // Which half it is depends on the data, and a branch on it
+                // would often be predicted wrong. For a half that takes two
+                // registers, the compiler makes a branch of a plain `if`.
+                let is_lo = n < in_lo;
+                let half = select_unpredictable(is_lo, lo, (x >> HALF) as $Half);
+                let n = select_unpredictable(is_lo, n, n.wrapping_sub(in_lo));
                 // The width of a half for "no such bit" in the high half
                 // becomes the whole width.
-                start + $half::nth_one(half, n)
+                select_unpredictable(is_lo, 0, HALF) + $half::nth_one(half, n)
             }
         }
     };
