@@ -528,6 +528,108 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     Some(width!(@moves u64, u64, STEPS, mask, |x| clmul_prefix_xor(x)))
 }
 
+/// Returns the `moves` of the table for `mask`, made with carry-less
+/// multiplications. As on AArch64, `mk` stays in a vector register and the
+/// other chain of the steps runs in general registers.
+///
+/// Every little-endian 64-bit PowerPC is a POWER8 or later, which has
+/// `vpmsumd`.
+#[cfg(all(target_arch = "powerpc64", target_endian = "little"))]
+#[inline(always)]
+fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
+    let mut moves = [0; STEPS];
+    let mut m = mask;
+    // In the high half of a vector register, which is where a
+    // floating-point register is.
+    let mut mk = f64::from_bits(!mask << 1);
+    let mut i = 0;
+    while i < STEPS {
+        let mp: u64;
+        // SAFETY: the instructions are in POWER8, which every little-endian
+        // 64-bit PowerPC is; they only read and write the registers, and
+        // every vector register that is written is an output.
+        unsafe {
+            core::arch::asm!(
+                // `mk` above a zero half, and all ones.
+                "xxlxor 33, 33, 33",
+                "xxpermdi 32, {mk}, 33, 0",
+                "vspltisb 2, -1",
+                // The low half of the product by all ones is
+                // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
+                "vpmsumd 3, 0, 2",
+                // The low half of the product, moved to the high half.
+                "xxpermdi 36, 35, 35, 2",
+                "mfvsrd {mp}, 36",
+                "xxlandc {mk}, {mk}, 36",
+                mk = inout(freg) mk,
+                mp = lateout(reg) mp,
+                out("v0") _,
+                out("v1") _,
+                out("v2") _,
+                out("v3") _,
+                out("v4") _,
+                options(pure, nomem, nostack, preserves_flags),
+            );
+        }
+        let mv = mp & m;
+        moves[i] = mv;
+        m = (m ^ mv) | (mv >> (1 << i));
+        i += 1;
+    }
+    Some(moves)
+}
+
+/// Returns the `moves` of the table for `mask`, made with carry-less
+/// multiplications. As on AArch64, `mk` stays in a vector register and the
+/// other chain of the steps runs in general registers.
+#[cfg(all(target_arch = "s390x", target_feature = "vector"))]
+#[inline(always)]
+fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
+    let mut moves = [0; STEPS];
+    let mut m = mask;
+    // In the high half of a vector register, which is where a
+    // floating-point register is.
+    let mut mk = f64::from_bits(!mask << 1);
+    let mut i = 0;
+    while i < STEPS {
+        let mp: u64;
+        // SAFETY: the instructions are in the vector facility, and this
+        // function exists only in a build that requires a CPU with it; they
+        // only read and write the registers. The three vector registers
+        // are declared by their floating-point halves, which tells the
+        // compiler that the whole registers are overwritten.
+        unsafe {
+            core::arch::asm!(
+                // This code may be inlined into a crate built without the
+                // facility, as doctests are. Such a crate cannot name a
+                // vector register as an operand, so the registers are fixed.
+                ".machine push",
+                ".machine z13",
+                // All ones in the high half and zero in the low half.
+                "vgbm %v1, 65280",
+                // The low half of the product by all ones is
+                // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
+                "vgfmg %v2, %v0, %v1",
+                "vlgvg {mp}, %v2, 1",
+                // The low half of the product, moved to the high half.
+                "vpdi %v2, %v2, %v2, 4",
+                "vnc %v0, %v0, %v2",
+                ".machine pop",
+                inout("f0") mk,
+                out("f1") _,
+                out("f2") _,
+                mp = lateout(reg) mp,
+                options(pure, nomem, nostack, preserves_flags),
+            );
+        }
+        let mv = mp & m;
+        moves[i] = mv;
+        m = (m ^ mv) | (mv >> (1 << i));
+        i += 1;
+    }
+    Some(moves)
+}
+
 /// A build for this target has no carry-less multiplication to use.
 #[cfg(not(any(
     target_arch = "x86",
@@ -537,6 +639,8 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
         target_arch = "riscv64",
         any(target_feature = "zbc", target_feature = "zbkc")
     ),
+    all(target_arch = "powerpc64", target_endian = "little"),
+    all(target_arch = "s390x", target_feature = "vector"),
 )))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(_mask: u64) -> Option<[u64; STEPS]> {
