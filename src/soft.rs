@@ -19,9 +19,11 @@
 //! | `pext`      | Extract with a `Table`. `const`.                     |
 //! | `nth_one`   | The position of the `n`th set bit, without a `Table`. |
 //!
-//! `nth_one` is a different algorithm: a broadword select (S. Vigna,
-//! "Broadword Implementation of Rank/Select Queries", 2008). Deposit can
-//! find the bit too, but it would build a whole `Table` to place one bit.
+//! `nth_one` is a different algorithm. Deposit can find the bit too, but it
+//! would build a whole `Table` to place one bit. For 8 and 16 bits,
+//! `nth_one` looks the position up in a table of all bytes. For wider
+//! integers it is a broadword select (S. Vigna, "Broadword Implementation
+//! of Rank/Select Queries", 2008).
 
 /// Returns the number of set bits of each byte of `x`, in that byte.
 #[cfg(target_arch = "aarch64")]
@@ -40,26 +42,71 @@ fn byte_popcounts(x: u64) -> u64 {
     u64x2_extract_lane::<0>(i8x16_popcnt(u64x2_splat(x)))
 }
 
-/// Returns the number of set bits of each byte of `x`, in that byte.
+/// Defines `$name`, which returns the number of set bits of each byte of an
+/// `$T`, in that byte.
 ///
 /// These are the first steps of the parallel popcount (Hacker's Delight,
 /// section 5-1): count the bits of each pair, add the pairs into nibbles,
 /// and add the nibbles into bytes.
-#[cfg(not(any(
+macro_rules! plain_byte_popcounts {
+    ($(#[$cfg:meta])? $name:ident, $T:ty) => {
+        $(#[$cfg])?
+        #[inline(always)]
+        fn $name(x: $T) -> $T {
+            /// `0101...`: the low bit of every pair.
+            const PAIRS: $T = <$T>::MAX / 3;
+            /// `0011...`: the low pair of every nibble.
+            const NIBBLES: $T = <$T>::MAX / 5;
+            /// `00001111...`: the low nibble of every byte.
+            const BYTES: $T = <$T>::MAX / 17;
+
+            let pairs = x - ((x >> 1) & PAIRS);
+            let nibbles = (pairs & NIBBLES) + ((pairs >> 2) & NIBBLES);
+            (nibbles + (nibbles >> 4)) & BYTES
+        }
+    };
+}
+
+plain_byte_popcounts!(
+    // Where `nth_one_u64` is a broadword select and no instruction counts.
+    #[cfg(all(
+        any(
+            target_pointer_width = "64",
+            target_arch = "x86_64",
+            target_arch = "wasm32"
+        ),
+        not(any(
+            target_arch = "aarch64",
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
+    ))]
+    byte_popcounts,
+    u64
+);
+plain_byte_popcounts!(
+    #[cfg(not(any(
+        target_arch = "aarch64",
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    byte_popcounts_u32,
+    u32
+);
+
+/// Returns the number of set bits of each byte of `x`, in that byte, with
+/// the instruction that [`byte_popcounts`] uses.
+#[cfg(any(
     target_arch = "aarch64",
     all(target_arch = "wasm32", target_feature = "simd128")
-)))]
+))]
 #[inline(always)]
-fn byte_popcounts(x: u64) -> u64 {
-    let pairs = x - ((x >> 1) & 0x5555_5555_5555_5555);
-    let nibbles = (pairs & 0x3333_3333_3333_3333) + ((pairs >> 2) & 0x3333_3333_3333_3333);
-    (nibbles + (nibbles >> 4)) & 0x0F0F_0F0F_0F0F_0F0F
+fn byte_popcounts_u32(x: u32) -> u32 {
+    byte_popcounts(x.into()) as u32
 }
 
 /// For each byte value and each `n` below 8, the position of the byte's
-/// `n`th set bit, counting from zero.
+/// `n`th set bit, counting from zero, or 8 if the byte has no such bit.
 const NTH_ONE_OF_BYTE: [[u8; 8]; 256] = {
-    let mut table = [[0; 8]; 256];
+    let mut table = [[8; 8]; 256];
     let mut byte = 0;
     while byte < 256 {
         let mut n = 0;
@@ -76,38 +123,121 @@ const NTH_ONE_OF_BYTE: [[u8; 8]; 256] = {
     table
 };
 
-/// Returns the position of the `n`th set bit of `x`, counting from zero, or
-/// 64 if `x` has `n` or fewer set bits.
+// Each `nth_one_*` below returns the position of the `n`th set bit of `x`,
+// counting from zero, or the width of `x` if `x` has `n` or fewer set bits.
+//
+// Each width has the method that models of several CPUs found the shortest
+// for it. A byte is one table lookup, and 16 bits are two. From 32 bits on,
+// more lookups in a row would cost more than the broadword select.
+
+/// [`nth_one`](w8::nth_one) for a byte: one table lookup.
+#[inline(always)]
+pub fn nth_one_u8(x: u8, n: u32) -> u32 {
+    if n < 8 {
+        NTH_ONE_OF_BYTE[x as usize][n as usize].into()
+    } else {
+        8
+    }
+}
+
+/// [`nth_one`](w16::nth_one) for 16 bits: the count of the low byte says
+/// which byte holds the bit, and a table lookup finds the bit there.
+#[inline(always)]
+pub fn nth_one_u16(x: u16, n: u32) -> u32 {
+    let low = x as u8;
+    let in_low = low.count_ones();
+    // One expression for both bytes, so that the compiler selects the byte
+    // rather than branches: which byte it is depends on the data, and a
+    // branch on it would often be predicted wrong.
+    let (byte, n, start) = if n < in_low {
+        (low, n, 0)
+    } else {
+        ((x >> 8) as u8, n - in_low, 8)
+    };
+    // 8 for "no such bit" in the high byte becomes 16.
+    start + nth_one_u8(byte, n)
+}
+
+/// Defines `$name`, the broadword select for the integer `$T`, with
+/// `$byte_popcounts` to count the set bits of each byte.
 ///
 /// It finds the byte that holds the bit by comparing `n` with the count of
-/// set bits up to each byte, all eight at once in one register. A table
-/// then gives the position within that byte.
+/// set bits up to each byte, for all bytes at once in one register. A
+/// table then gives the position within that byte.
+macro_rules! broadword {
+    ($(#[$cfg:meta])? $name:ident, $T:ty, $byte_popcounts:ident) => {
+        $(#[$cfg])?
+        #[inline]
+        pub fn $name(x: $T, n: u32) -> u32 {
+            /// One in every byte.
+            const ONES: $T = <$T>::MAX / 0xFF;
+            /// The top bit of every byte.
+            const TOPS: $T = ONES << 7;
+            /// The shift that leaves the top byte.
+            const TOP: u32 = <$T>::BITS - 8;
+
+            // Byte `i` of this holds the number of set bits of bytes
+            // `0..=i`.
+            let sums = $byte_popcounts(x).wrapping_mul(ONES);
+            // The top byte has the number of all set bits.
+            if n >= (sums >> TOP) as u32 {
+                return <$T>::BITS;
+            }
+            let n = <$T>::from(n);
+            // The top bit of byte `i` is set where that byte's sum is at
+            // most `n`: the bytes that end before the bit.
+            let before = (((n * ONES) | TOPS) - sums) & TOPS;
+            // Eight times how many such bytes there are: where the bit's
+            // byte starts.
+            let start = ((before >> 7).wrapping_mul(ONES) >> TOP) << 3;
+            // How many set bits of that byte come before the bit: fewer
+            // than 8, since the byte holds the bit. The mask says so to the
+            // compiler, which then needs no check of the index.
+            let n_in_byte = (n - ((sums << 8) >> start & 0xFF)) & 7;
+            let byte = (x >> start & 0xFF) as usize;
+            start as u32 + u32::from(NTH_ONE_OF_BYTE[byte][n_in_byte as usize])
+        }
+    };
+}
+
+broadword!(nth_one_u32, u32, byte_popcounts_u32);
+
+// Targets with 64-bit registers. The pointer width alone does not say:
+// WebAssembly and the 32-bit ABIs of 64-bit CPUs have them too.
+broadword!(
+    #[cfg(any(
+        target_pointer_width = "64",
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    ))]
+    nth_one_u64,
+    u64,
+    byte_popcounts
+);
+
+/// [`nth_one`](w64::nth_one) for 64 bits on a target with narrower
+/// registers, where a 64-bit multiplication is several instructions: the
+/// count of the low half says which half holds the bit, and the 32-bit
+/// select finds the bit there.
+#[cfg(not(any(
+    target_pointer_width = "64",
+    target_arch = "x86_64",
+    target_arch = "aarch64",
+    target_arch = "wasm32"
+)))]
 #[inline]
 pub fn nth_one_u64(x: u64, n: u32) -> u32 {
-    /// One in every byte.
-    const ONES: u64 = u64::from_ne_bytes([1; 8]);
-    /// The top bit of every byte.
-    const TOPS: u64 = ONES << 7;
-
-    // Byte `i` of this holds the number of set bits of bytes `0..=i`.
-    let sums = byte_popcounts(x).wrapping_mul(ONES);
-    let n = u64::from(n);
-    // The last byte has the number of all set bits.
-    if n >= sums >> 56 {
-        return u64::BITS;
-    }
-    // The top bit of byte `i` is set where that byte's sum is at most `n`:
-    // the bytes that end before the bit.
-    let before = (((n * ONES) | TOPS) - sums) & TOPS;
-    // Eight times how many such bytes there are: where the bit's byte
-    // starts.
-    let start = ((before >> 7).wrapping_mul(ONES) >> 53) & !7;
-    // How many set bits of that byte come before the bit: fewer than 8,
-    // since the byte holds the bit. The mask says so to the compiler, which
-    // then needs no check of the index.
-    let n_in_byte = (n - ((sums << 8) >> start & 0xFF)) & 7;
-    let byte = (x >> start & 0xFF) as usize;
-    start as u32 + u32::from(NTH_ONE_OF_BYTE[byte][n_in_byte as usize])
+    let low = x as u32;
+    let in_low = low.count_ones();
+    // A select, as in `nth_one_u16`.
+    let (half, n, start) = if n < in_low {
+        (low, n, 0)
+    } else {
+        ((x >> 32) as u32, n - in_low, 32)
+    };
+    // 32 for "no such bit" in the high half becomes 64.
+    start + nth_one_u32(half, n)
 }
 
 /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
@@ -160,8 +290,8 @@ fn clmul_prefix_xor(x: u64) -> u64 {
 
 /// Defines the module `$w` for the integer `$T` of `2^$steps` bits.
 ///
-/// `$clmul` is the `cfg` condition under which `prep_fast` uses
-/// `clmul_prefix_xor`.
+/// `$nth_one` is the `nth_one_*` function for `$T`. `$clmul` is the `cfg`
+/// condition under which `prep_fast` uses `clmul_prefix_xor`.
 macro_rules! width {
     // Builds the table for `$mask`, with `$prefix_xor` computing
     // `x ^ (x << 1) ^ (x << 2) ^ ...` of `$x`.
@@ -187,7 +317,7 @@ macro_rules! width {
         Table { mask: $mask, moves }
     }};
 
-    ($w:ident, $T:ty, $steps:literal, $clmul:meta) => {
+    ($w:ident, $T:ty, $steps:literal, $nth_one:ident, $clmul:meta) => {
         /// The software implementation for one width. The
         /// [module above](super) lists the items.
         pub mod $w {
@@ -270,24 +400,24 @@ macro_rules! width {
             /// from zero, or the width if `x` has `n` or fewer set bits.
             #[inline(always)]
             pub fn nth_one(x: $T, n: u32) -> u32 {
-                // 64 for "no such bit" becomes the width.
-                super::nth_one_u64(x as u64, n).min(<$T>::BITS)
+                super::$nth_one(x, n)
             }
         }
     };
 }
 
 // A carry-less multiplication only beats the plain shifts on wider words.
-width!(w8, u8, 3, any());
-width!(w16, u16, 4, any());
+width!(w8, u8, 3, nth_one_u8, any());
+width!(w16, u16, 4, nth_one_u16, any());
 
 /// [`width`] for a width that is worth a carry-less multiplication.
 macro_rules! wide {
-    ($w:ident, $T:ty, $steps:literal) => {
+    ($w:ident, $T:ty, $steps:literal, $nth_one:ident) => {
         width!(
             $w,
             $T,
             $steps,
+            $nth_one,
             // Where `clmul_prefix_xor` exists.
             any(
                 all(target_arch = "x86_64", target_feature = "pclmulqdq"),
@@ -301,8 +431,8 @@ macro_rules! wide {
     };
 }
 
-wide!(w32, u32, 5);
-wide!(w64, u64, 6);
+wide!(w32, u32, 5, nth_one_u32);
+wide!(w64, u64, 6, nth_one_u64);
 
 /// The software implementation for `u128`: [`w64`] on each half of the
 /// mask. The [module above](self) lists the items.
