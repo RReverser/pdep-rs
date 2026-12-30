@@ -188,7 +188,10 @@ macro_rules! instructions {
                     result = lateout(reg) result,
                     x = in(reg) x,
                     mask = in(reg) mask,
-                    options(pure, nomem, nostack, preserves_flags),
+                    // Not `pure`: that would let the compiler run the
+                    // instruction where the code does not, which may be
+                    // before the check of the CPU.
+                    options(nomem, nostack, preserves_flags),
                 );
             }
             result
@@ -288,7 +291,8 @@ macro_rules! counts {
                     concat!("popcnt {count", $register, "}, {x", $register, "}"),
                     count = out(reg) count,
                     x = in(reg) x,
-                    options(pure, nomem, nostack),
+                    // Not `pure`, as for PDEP and PEXT.
+                    options(nomem, nostack),
                 );
             }
             count as u32
