@@ -17,6 +17,8 @@ block-beta
   lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
   lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
   space:9
+  space:9
+  space:9
   lr["result"] r7["0"] r6["0"] r5["0"] r4["0"] r3["b"] r2["c"] r1["e"] r0["h"]
   m6 --> r3
   m5 --> r2
@@ -37,6 +39,8 @@ rest of the value is dropped.
 block-beta
   columns 9
   lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
+  space:9
+  space:9
   space:9
   lr["result"] r7["0"] r6["e"] r5["f"] r4["0"] r3["g"] r2["0"] r1["0"] r0["h"]
   lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
@@ -99,18 +103,27 @@ dependencies.
 
 | Target | Used when | Instructions | Tested |
 | --- | --- | --- | --- |
-| x86, x86-64 | the CPU has fast BMI2, checked at run time | `PDEP`, `PEXT` | on hardware; the check under QEMU as Zen 1, Zen 3, Haswell and Nehalem |
-| AArch64 | built with `sve2-bitperm` | `BDEP`, `BEXT` | on hardware |
-| PowerPC64 | built with `--cfg pdep_power10` | `PDEPD`, `PEXTD` | under QEMU |
-| s390x | built with `miscellaneous-extensions-4` (z17) | `BDEPG`, `BEXTG` | assembled only, never run |
+| x86, x86-64 | the CPU has fast BMI2, checked at run time | [`PDEP`, `PEXT`][intel] | on hardware; the check under QEMU as Zen 1, Zen 3, Haswell and Nehalem |
+| AArch64 | built with `sve2-bitperm` | [`BDEP`][arm-bdep], [`BEXT`][arm-bext] | on hardware |
+| PowerPC64 | built with `--cfg pdep_power10` | [`PDEPD`, `PEXTD`][power] | under QEMU |
+| s390x | built with `miscellaneous-extensions-4` (z17) | [`BDEPG`, `BEXTG`][z] | assembled only, never run |
 | anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; builds for WebAssembly |
+
+[intel]: https://cdrdv2-public.intel.com/671110/325383-sdm-vol-2abcd.pdf "Intel 64 and IA-32 Architectures Software Developer's Manual, volume 2"
+[arm-bdep]: https://developer.arm.com/documentation/ddi0602/2021-06/SVE-Instructions/BDEP--Scatter-lower-bits-into-positions-selected-by-bitmask-
+[arm-bext]: https://developer.arm.com/documentation/ddi0602/2021-06/SVE-Instructions/BEXT--Gather-lower-bits-from-positions-selected-by-bitmask-
+[power]: https://openpowerfoundation.org/specifications/isa/ "Power ISA 3.1"
+[z]: https://www.ibm.com/docs/en/module_1678991624569/pdf/SA22-7832-14.pdf "z/Architecture Principles of Operation"
 
 ### x86
 
 AMD processors before Zen 3 (Excavator, Zen, Zen+, Zen 2, and Hygon's
-derivatives) have [BMI2](https://en.wikipedia.org/wiki/X86_Bit_manipulation_instruction_set#BMI2)
-but implement `PDEP` and `PEXT` in slow [microcode](https://en.wikipedia.org/wiki/Microcode), so
-having the feature is not a reason to use it. The crate therefore looks at
+derivatives) have
+[BMI2](https://en.wikipedia.org/wiki/X86_Bit_manipulation_instruction_set#BMI2)
+but implement `PDEP` and `PEXT` in slow
+[microcode](https://en.wikipedia.org/wiki/Microcode)
+([measurements](https://uops.info/table.html)), so having the feature is not
+a reason to use it. The crate therefore looks at
 the CPU the first time it is used, and takes the software backend if BMI2 is
 missing or the CPU is one of those. This works the same whether or not the
 build enables `bmi2`, so an ordinary build gets the instructions too, as a
@@ -140,8 +153,9 @@ rustflags = ["-C", "target-cpu=native"]
 
 - **AArch64**: name the feature with `-C target-feature=+sve2-bitperm`.
   `target-cpu=native` may leave it out even on a CPU that has it, as it does
-  on the Neoverse V3 of GitHub's Arm runners with Rust 1.101. The
-  instructions are vector ones, so the values also move to vector registers
+  on the
+  [Neoverse V3](https://www.arm.com/products/silicon-ip-cpu/neoverse/neoverse-v3)
+  of GitHub's Arm runners with Rust 1.101. The instructions are vector ones, so the values also move to vector registers
   and back.
 - **Power10** has to be requested with `--cfg pdep_power10` in `RUSTFLAGS`,
   next to `-C target-cpu=pwr10`, because stable Rust does not expose PowerPC
@@ -198,8 +212,10 @@ For a rough idea, on one 2.3 GHz Xeon, 64-bit operations in a loop took:
 The operations go by many names: `pdep` and `pext` on x86 and PowerPC, `bdep`
 and `bext` on Arm and IBM Z, expand and compress in *Hacker's Delight*,
 scatter and gather elsewhere. The standard library has them on nightly as
-`deposit_bits` and `extract_bits`. This crate uses the x86 names, the ones
-most existing material is written with, for the integer methods, and plain
+[`deposit_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.deposit_bits)
+and
+[`extract_bits`](https://doc.rust-lang.org/nightly/std/primitive.u64.html#method.extract_bits).
+This crate uses the x86 names, the ones most existing material is written with, for the integer methods, and plain
 `deposit` and `extract` on `Mask`.
 
 ## License
