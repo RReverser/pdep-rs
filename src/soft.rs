@@ -882,10 +882,14 @@ macro_rules! halves {
             /// Returns the position of the `n`th set bit of `x`, counting
             /// from zero, or the width if `x` has `n` or fewer set bits.
             // Not for RISC-V without Zicond, which has no instruction to
-            // select with.
-            #[cfg(not(all(
-                any(target_arch = "riscv32", target_arch = "riscv64"),
-                not(target_feature = "zicond")
+            // select with, nor for 32-bit Arm, where the branch is faster
+            // even when it is predicted wrong most of the time.
+            #[cfg(not(any(
+                target_arch = "arm",
+                all(
+                    any(target_arch = "riscv32", target_arch = "riscv64"),
+                    not(target_feature = "zicond")
+                )
             )))]
             #[inline]
             pub fn nth_one(x: $T, n: u32) -> u32 {
@@ -908,10 +912,14 @@ macro_rules! halves {
             /// from zero, or the width if `x` has `n` or fewer set bits.
             // RISC-V without Zicond has to branch on which half holds the
             // bit. A branch to the work on one half is shorter than a
-            // branch that only picks the half.
-            #[cfg(all(
-                any(target_arch = "riscv32", target_arch = "riscv64"),
-                not(target_feature = "zicond")
+            // branch that only picks the half. On 32-bit Arm, the selects
+            // take more instructions than a wrong prediction costs.
+            #[cfg(any(
+                target_arch = "arm",
+                all(
+                    any(target_arch = "riscv32", target_arch = "riscv64"),
+                    not(target_feature = "zicond")
+                )
             ))]
             #[inline]
             pub fn nth_one(x: $T, n: u32) -> u32 {
