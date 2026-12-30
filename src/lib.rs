@@ -198,26 +198,39 @@ mod sealed {
 
 use sealed::SealedWord;
 
-/// Returns `a` as another integer of the same size.
+/// A type that every [`Word`] has one of.
+trait PerWord {
+    type Of<T: Word>: Copy;
+}
+
+/// The word itself.
+struct Itself;
+
+impl PerWord for Itself {
+    type Of<T: Word> = T;
+}
+
+/// What a [`Mask`] of the word stores.
+struct Stored;
+
+impl PerWord for Stored {
+    type Of<T: Word> = T::Prepared;
+}
+
+/// Returns `a`, which belongs to the word `A`, as the same thing for the
+/// word `B` of the same size.
 ///
 /// `const` code cannot call trait methods, so a `const fn` that takes any
 /// [`Word`] has no other way to get to the integer that the word is.
-const fn word<A: Word, B: Word>(a: A) -> B {
+const fn same<P: PerWord, A: Word, B: Word>(a: P::Of<A>) -> P::Of<B> {
     assert!(size_of::<A>() == size_of::<B>());
-    // SAFETY: `Word` is sealed and only unsigned integers implement it. Any
-    // bits are a valid value of an integer, and the sizes are equal.
-    unsafe { core::mem::transmute_copy(&a) }
-}
-
-/// Returns what a [`Mask<A>`] stores as what a [`Mask<B>`] stores, for
-/// integers of the same size.
-const fn prepared<A: Word, B: Word>(prepared: A::Prepared) -> B::Prepared {
-    assert!(size_of::<A>() == size_of::<B>());
-    assert!(size_of::<A::Prepared>() == size_of::<B::Prepared>());
+    assert!(size_of::<P::Of<A>>() == size_of::<P::Of<B>>());
     // SAFETY: `Word` is sealed. Its implementations of one size are either
-    // one type or `usize` and the integer of its width, and `usize` takes
-    // its `Prepared` from that integer. So this is a copy to the same type.
-    unsafe { core::mem::transmute_copy(&prepared) }
+    // one type or `usize` and the integer of its width. Between those two,
+    // `Itself` is a copy from one integer to another of its size, for which
+    // any bits are valid. `Stored` is a copy to the same type, because
+    // `usize` takes its `Prepared` from that integer.
+    unsafe { core::mem::transmute_copy(&a) }
 }
 
 /// Evaluates `$body` for the integer that `$T` is as wide as: `$Int` names
@@ -382,20 +395,20 @@ impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn deposit(&self, x: T) -> T {
-        by_width!(T, |Int, w, soft| word(soft::pdep(
-            &soft::prep(word(self.0)),
-            word(x)
-        )))
+        by_width!(T, |Int, w, soft| {
+            let table = soft::prep(same::<Itself, T, Int>(self.0));
+            same::<Itself, Int, T>(soft::pdep(&table, same::<Itself, T, Int>(x)))
+        })
     }
 
     /// Same as [`Mask::extract`].
     #[inline]
     #[must_use]
     pub const fn extract(&self, x: T) -> T {
-        by_width!(T, |Int, w, soft| word(soft::pext(
-            &soft::prep(word(self.0)),
-            word(x)
-        )))
+        by_width!(T, |Int, w, soft| {
+            let table = soft::prep(same::<Itself, T, Int>(self.0));
+            same::<Itself, Int, T>(soft::pext(&table, same::<Itself, T, Int>(x)))
+        })
     }
 
     /// Prepares this mask for use at run time on any CPU.
@@ -403,8 +416,8 @@ impl<T: Word> SoftwareMask<T> {
     #[must_use]
     pub const fn to_mask(&self) -> Mask<T> {
         by_width!(T, |Int, w, soft| {
-            let table = soft::prep(word(self.0));
-            Mask(prepared::<Int, T>(w::from_table(&table)))
+            let table = soft::prep(same::<Itself, T, Int>(self.0));
+            Mask(same::<Stored, Int, T>(w::from_table(&table)))
         })
     }
 }
