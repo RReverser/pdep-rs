@@ -51,6 +51,12 @@ macro_rules! always_hardware {
             pub fn extract(&self, x: T) -> T {
                 T::hard_extract($hardware, x, self.0)
             }
+
+            /// [`nth_one`](crate::nth_one) with the instruction.
+            #[inline(always)]
+            pub fn nth_one(x: T, n: u32) -> u32 {
+                T::hard_nth_one($hardware, x, n)
+            }
         }
     };
 }
@@ -92,7 +98,9 @@ macro_rules! required_by_build {
 /// | `Prepared<T>` | What a [`Mask`] stores, with the methods of `Mask`.  |
 ///
 /// `Prepared<T>` has `new` for run time, `from_table` for compile time,
-/// `mask`, `deposit` and `extract`. There are three kinds of it:
+/// `mask`, `deposit` and `extract`. It also has `nth_one`, which takes no
+/// `Prepared`: it is there because `Prepared` is what knows whether to use
+/// the instruction. There are three kinds of `Prepared<T>`:
 ///
 /// | Backend                             | `Prepared<T>` holds             |
 /// |-------------------------------------|---------------------------------|
@@ -186,6 +194,12 @@ mod sealed {
 
         /// Extract with the instruction.
         fn hard_extract(hardware: Hardware, x: Self, mask: Self) -> Self;
+
+        /// [`nth_one`](crate::nth_one) in software.
+        fn soft_nth_one(x: Self, n: u32) -> u32;
+
+        /// [`nth_one`](crate::nth_one) with the instruction.
+        fn hard_nth_one(hardware: Hardware, x: Self, n: u32) -> u32;
     }
 }
 
@@ -203,8 +217,7 @@ macro_rules! impl_words {
         // the casts do nothing.
         #[allow(clippy::unnecessary_cast)]
         // The backend without instructions has no value of `Hardware`, so
-        // there the compiler sees that `hard_deposit` and `hard_extract`
-        // never run.
+        // there the compiler sees that the `hard_` methods never run.
         #[allow(unreachable_code)]
         impl SealedWord for $T {
             type Table = soft::$width::Table;
@@ -237,6 +250,21 @@ macro_rules! impl_words {
             #[inline(always)]
             fn hard_extract(hardware: arch::Hardware, x: Self, mask: Self) -> Self {
                 $pext(hardware, x as $Via, mask as $Via) as $T
+            }
+
+            #[inline(always)]
+            fn soft_nth_one(x: Self, n: u32) -> u32 {
+                soft::$width::nth_one(x as soft::$width::Int, n)
+            }
+
+            #[inline(always)]
+            fn hard_nth_one(hardware: arch::Hardware, x: Self, n: u32) -> u32 {
+                // Bit `n` alone, or nothing if `$Via` has no such bit.
+                let bit: $Via = if n < <$Via>::BITS { 1 << n } else { 0 };
+                // With `x` as the mask, bit `n` lands on the `n`th set bit
+                // of `x`. If `x` has no such bit, the result is zero, whose
+                // trailing zeros number the width of `$Via`.
+                $pdep(hardware, bit, x as $Via).trailing_zeros().min(Self::BITS)
             }
         }
     )*};
@@ -297,6 +325,32 @@ macro_rules! by_width {
 pub trait Word: sealed::SealedWord {}
 
 impl<T: SealedWord> Word for T {}
+
+/// Returns the position of the `n`th set bit of `x`. Both `n` and the
+/// position count from zero at the lowest bit. If `x` has `n` or fewer set
+/// bits, returns the width of `T` in bits.
+///
+/// ```
+/// use pdep::nth_one;
+///
+/// assert_eq!(nth_one(0b1011_0100_u8, 0), 2);
+/// assert_eq!(nth_one(0b1011_0100_u8, 3), 7);
+/// // There are only four set bits.
+/// assert_eq!(nth_one(0b1011_0100_u8, 4), 8);
+/// ```
+///
+/// `nth_one(x, 0)` is `x.trailing_zeros()`.
+///
+/// With a fast instruction, this deposits bit `n` with `x` as the mask.
+/// Without one, it does not use a [`Mask`], because a `Mask` would prepare
+/// much more than one bit needs. It uses a shorter method made for this
+/// question. So call this function for every new `x`: there is nothing to
+/// prepare and nothing to keep.
+#[inline]
+#[must_use]
+pub fn nth_one<T: Word>(x: T, n: u32) -> u32 {
+    arch::Prepared::<T>::nth_one(x, n)
+}
 
 /// A mask for [`deposit`](Self::deposit) and [`extract`](Self::extract) at
 /// run time.

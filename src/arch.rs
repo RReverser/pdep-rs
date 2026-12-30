@@ -58,4 +58,10 @@ impl<T: SealedWord> Prepared<T> {
     pub fn extract(&self, x: T) -> T {
         T::soft_extract(&self.0, x)
     }
+
+    /// [`nth_one`](crate::nth_one) in software. It needs no table.
+    #[inline(always)]
+    pub fn nth_one(x: T, n: u32) -> u32 {
+        T::soft_nth_one(x, n)
+    }
 }

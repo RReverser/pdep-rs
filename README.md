@@ -35,8 +35,10 @@ Use cases:
   Morton code into coordinates;
 - chess move tables indexed by blocker squares
   ([PEXT bitboards](https://www.chessprogramming.org/BMI2#PEXTBitboards));
-- finding the n-th 1 bit of a word: deposit `1 << n` with the word as the
-  mask, then count trailing zeros.
+- finding the n-th 1 bit of a word, which is the "select" of
+  [succinct data structures](https://en.wikipedia.org/wiki/Succinct_data_structure):
+  deposit `1 << n` with the word as the mask, then count trailing zeros.
+  `nth_one` does this.
 
 ## Example
 
@@ -62,6 +64,9 @@ assert_eq!(interleave(0b0011, 0b0101), 0b0010_0111);
 // A result computed at compile time.
 const INTERLEAVED: u64 = SoftwareMask::new(0x5555_5555_5555_5555).deposit(0b0011);
 assert_eq!(INTERLEAVED, 0b0101);
+
+// The position of a set bit by its number, counting from zero.
+assert_eq!(pdep::nth_one(0b1011_0100_u8, 2), 5);
 ```
 
 - `Mask<T>`: `deposit` and `extract` with the best implementation for the
@@ -69,6 +74,8 @@ assert_eq!(INTERLEAVED, 0b0101);
   `Mask::new_const` at compile time.
 - `SoftwareMask<T>`: the same methods, always in software, which makes them
   `const fn`. Use it in `const` code.
+- `nth_one(x, n)`: the position of the `n`th 1 bit of `x`. It needs no
+  mask type.
 - `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
 
 No dependencies, `no_std`.
@@ -174,6 +181,30 @@ that each take the previous result:
 | BMI2, `Mask::new` on every call | 1.5× to 2× |
 | software, stored `Mask` | 3× to 7× |
 | software, `Mask::new` on every call | 20× to 24× |
+
+## The n-th 1 bit
+
+`nth_one(x, n)` returns the position of the `n`th 1 bit of `x`. Both count
+from zero at the lowest bit. If `x` has no such bit, the result is the width
+of the type.
+
+With the instructions, `nth_one` deposits bit `n` with `x` as the mask and
+counts the trailing zeros.
+
+In software, `nth_one` does not use a `Mask`. Here `x` is the mask, and it
+is new on every call, so a `Mask` would build a table to place one bit.
+`nth_one` uses a
+[broadword select](https://vigna.di.unimi.it/ftp/papers/Broadword.pdf)
+instead, which needs no table for `x`.
+
+Cost of a 64-bit `nth_one` on the same CPU, for calls that don't depend on
+each other, relative to `nth_one` with BMI2 behind the run-time check:
+
+| | time |
+| --- | --- |
+| `nth_one`, BMI2 | 1× |
+| `nth_one`, software | 2.6× |
+| a new software `Mask` for every `x` | 14× |
 
 ## Naming
 

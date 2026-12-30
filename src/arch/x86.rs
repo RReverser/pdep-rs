@@ -276,6 +276,17 @@ mod detect {
                 },
             }
         }
+
+        /// [`nth_one`](crate::nth_one), with the instruction if this CPU
+        /// has it. The choice is the one that [`new`](Self::new) makes, but
+        /// the software side needs no table.
+        #[inline(always)]
+        pub fn nth_one(x: T, n: u32) -> u32 {
+            match hardware() {
+                Some(hardware) => T::hard_nth_one(hardware, x, n),
+                None => T::soft_nth_one(x, n),
+            }
+        }
     }
 
     // Not derived: on a CPU with fast BMI2, a mask made at compile time and

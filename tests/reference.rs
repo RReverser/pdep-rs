@@ -148,6 +148,44 @@ macro_rules! tests {
                 }
             }
 
+            /// `nth_one` agrees with counting set bits one at a time, for every
+            /// `n` that has a bit and for several that have none.
+            #[test]
+            fn nth_one() {
+                fn check(x: $T) {
+                    let mut positions = (0..$T::BITS).filter(|&bit| x >> bit & 1 != 0);
+                    for n in 0..$T::BITS + 2 {
+                        assert_eq!(
+                            pdep::nth_one(x, n),
+                            positions.next().unwrap_or($T::BITS),
+                            "nth_one({x:#x}, {n})"
+                        );
+                    }
+                    // Far past any bit, where a shift by `n` would overflow.
+                    for n in [32, 63, 64, 65, 127, 128, 129, 255, 256, u32::MAX] {
+                        if n >= x.count_ones() {
+                            assert_eq!(pdep::nth_one(x, n), $T::BITS, "nth_one({x:#x}, {n})");
+                        }
+                    }
+                    assert_eq!(pdep::nth_one(x, 0), x.trailing_zeros());
+                }
+
+                let mut rng = Rng(0xA076_1D64_78BD_642F ^ u64::from($T::BITS));
+                for _ in 0..5_000 {
+                    check(rng.mask() as $T);
+                }
+                // Every run of set bits, which covers each single bit, each
+                // boundary between bytes and halves, and the full word.
+                for start in 0..$T::BITS {
+                    for len in 1..=$T::BITS - start {
+                        check($T::MAX >> ($T::BITS - len) << start);
+                    }
+                }
+                check(0);
+                check($T::MAX / 3);
+                check($T::MAX / 255);
+            }
+
             #[test]
             fn in_const_context() {
                 const BITS: $T = $T::MAX / 5 * 3;
