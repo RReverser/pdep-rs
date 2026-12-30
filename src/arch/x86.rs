@@ -302,9 +302,12 @@ mod detect {
     pub enum Prepared<T: SealedWord> {
         /// The mask, made at run time on a CPU with fast BMI2.
         Hardware(Hardware, T),
-        /// The table of the software implementation, made at compile time
-        /// or on a CPU without fast BMI2.
+        /// The table of the software implementation, made at run time on a
+        /// CPU without fast BMI2.
         Software(T::Table),
+        /// The table of the software implementation, made at compile time.
+        /// It does not say what the CPU has.
+        Constant(T::Table),
     }
 
     // Everything is inlined, so that a mask made and used in one place
@@ -325,7 +328,7 @@ mod detect {
         /// not known then, so this keeps the table.
         #[inline(always)]
         pub const fn from_table(_mask: T, table: T::Table) -> Self {
-            Self::Software(table)
+            Self::Constant(table)
         }
 
         /// Returns the mask itself.
@@ -333,7 +336,7 @@ mod detect {
         pub fn mask(&self) -> T {
             match self {
                 Self::Hardware(_, mask) => *mask,
-                Self::Software(table) => T::table_mask(table),
+                Self::Software(table) | Self::Constant(table) => T::table_mask(table),
             }
         }
 
@@ -342,8 +345,8 @@ mod detect {
         pub fn deposit(&self, x: T) -> T {
             match self {
                 Self::Hardware(hardware, mask) => T::hard_deposit(*hardware, x, *mask),
-                // A table from compile time does not say what the CPU has.
-                Self::Software(table) => match hardware() {
+                Self::Software(table) => T::soft_deposit(table, x),
+                Self::Constant(table) => match hardware() {
                     Some(hardware) => T::hard_deposit(hardware, x, T::table_mask(table)),
                     None => T::soft_deposit(table, x),
                 },
@@ -355,8 +358,8 @@ mod detect {
         pub fn extract(&self, x: T) -> T {
             match self {
                 Self::Hardware(hardware, mask) => T::hard_extract(*hardware, x, *mask),
-                // A table from compile time does not say what the CPU has.
-                Self::Software(table) => match hardware() {
+                Self::Software(table) => T::soft_extract(table, x),
+                Self::Constant(table) => match hardware() {
                     Some(hardware) => T::hard_extract(hardware, x, T::table_mask(table)),
                     None => T::soft_extract(table, x),
                 },
@@ -375,9 +378,8 @@ mod detect {
         }
     }
 
-    // Not derived: on a CPU with fast BMI2, a mask made at compile time and
-    // a mask made at run time are different variants, and must still be
-    // equal if their bits are.
+    // Not derived: a mask made at compile time and a mask made at run time
+    // are different variants, and must still be equal if their bits are.
 
     impl<T: SealedWord> PartialEq for Prepared<T> {
         #[inline]
