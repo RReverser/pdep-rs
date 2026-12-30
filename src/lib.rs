@@ -5,7 +5,46 @@
 /// width's module name, its integer, and the integer and functions that a
 /// hardware backend does it through. Also makes `usize` the one of these
 /// integers that it is as wide as.
+///
+/// Without `$backend`, defines the widths for a hardware backend that has
+/// `pdep32`, `pext32`, `pdep64` and `pext64`. There a prepared mask is just
+/// the mask.
 macro_rules! widths {
+    () => {
+        widths!(widths);
+    };
+    ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
+        pub(crate) mod $w {
+            #[inline(always)]
+            pub const fn from_table(table: &crate::soft::$w::Table) -> $T {
+                table.mask
+            }
+        }
+
+        impl crate::sealed::SealedWord for $T {
+            type Prepared = $T;
+
+            #[inline(always)]
+            fn prepare(mask: Self) -> Self {
+                mask
+            }
+
+            #[inline(always)]
+            fn mask_of(mask: &Self) -> Self {
+                *mask
+            }
+
+            #[inline(always)]
+            fn deposit_prepared(mask: &Self, x: Self) -> Self {
+                $pdep(x as $Via, *mask as $Via) as $T
+            }
+
+            #[inline(always)]
+            fn extract_prepared(mask: &Self, x: Self) -> Self {
+                $pext(x as $Via, *mask as $Via) as $T
+            }
+        }
+    };
     ($backend:ident) => {
         widths!($backend:
             w8 u8 u32 pdep32 pext32,
@@ -57,45 +96,6 @@ macro_rules! narrow_through_64 {
         #[inline(always)]
         fn pext32(x: u32, mask: u32) -> u32 {
             pext64(x.into(), mask.into()) as u32
-        }
-    };
-}
-
-/// Defines, in a hardware backend that has `pdep32`, `pext32`, `pdep64` and
-/// `pext64`, what `arch.rs` defines for the software one. Here a prepared
-/// mask is just the mask.
-#[allow(unused_macros)]
-macro_rules! hardware_api {
-    ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
-        pub(crate) mod $w {
-            #[inline(always)]
-            pub const fn from_table(table: &crate::soft::$w::Table) -> $T {
-                table.mask
-            }
-        }
-
-        impl crate::sealed::SealedWord for $T {
-            type Prepared = $T;
-
-            #[inline(always)]
-            fn prepare(mask: Self) -> Self {
-                mask
-            }
-
-            #[inline(always)]
-            fn mask_of(mask: &Self) -> Self {
-                *mask
-            }
-
-            #[inline(always)]
-            fn deposit_prepared(mask: &Self, x: Self) -> Self {
-                $pdep(x as $Via, *mask as $Via) as $T
-            }
-
-            #[inline(always)]
-            fn extract_prepared(mask: &Self, x: Self) -> Self {
-                $pext(x as $Via, *mask as $Via) as $T
-            }
         }
     };
 }
