@@ -69,17 +69,30 @@ assert_eq!(INTERLEAVED, 0b0101);
 assert_eq!(pdep::nth_one(0b1011_0100_u8, 2), 5);
 ```
 
-- `Mask<T>`: `deposit` and `extract` with the best implementation for the
-  CPU. Use it at run time. `Mask::new` makes one at run time, and
-  `Mask::new_const` at compile time.
-- `SoftwareMask<T>`: the same methods, always in software, which makes them
-  `const fn`. Use it in `const` code.
-- `nth_one(x, n)`: the position of the `n`th 1 bit of `x`. It needs no
-  mask type.
-- `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
+All unsigned integer types work, from `u8` to `u128`, and `usize`.
 
 No dependencies. `no_std` without the default `std` Cargo feature, which only
 AArch64 uses: see [Prepared masks](#prepared-masks).
+
+## Which one to use
+
+On a CPU without fast instructions, most of the work depends on the mask
+alone. The right choice does that work as early and as rarely as possible.
+
+- **You know the mask when you write the code**: put `Mask::new_const` in a
+  `const`. The work on the mask is done at compile time, and the compiler
+  removes the steps that this mask does not need. The CPU's instructions are
+  still used where they are fast.
+- **You know the mask only at run time**: call `Mask::new` once, and keep the
+  `Mask` for as long as the mask stays the same. For example, make the `Mask`
+  before a loop, not inside the loop. In software, a new `Mask` for every
+  call costs about 2 to 8 times as much as a stored `Mask`: see [Cost](#cost).
+- **You need the result itself at compile time**: use `SoftwareMask` in
+  `const` code. Avoid `SoftwareMask` at run time: it never uses the CPU's
+  instructions, and it repeats the work on the mask in every call.
+- **You need the position of the n-th 1 bit**: use `nth_one`, not a `Mask`.
+  Both cost the same with the instructions, but `nth_one` is faster in
+  software: see [The n-th 1 bit](#the-n-th-1-bit).
 
 ## Backends
 
@@ -163,8 +176,7 @@ The software method (compress and expand from
 most of its work on the mask alone. A `Mask` for the software backend stores
 that work as a small table:
 
-- `Mask::new` builds the table. This is most of the cost, so keep the `Mask`
-  if the same mask is used again. A
+- `Mask::new` builds the table, which is most of the cost. A
   [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
   makes it up to 3 times faster. x86 asks the CPU at run time, and uses
   `pclmulqdq` only on a CPU that is fast at it. Little-endian 64-bit PowerPC
@@ -184,8 +196,6 @@ that work as a small table:
   [Cortex-A55](https://www.arm.com/products/silicon-ip-cpu/cortex-a/cortex-a55),
   it costs up to a half more than the shifts. A build for such cores only can
   leave out `std`.
-- `Mask::new_const` builds the table at compile time. The compiler then
-  also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple
   instructions for 64 bits, branch-free and data-independent.
 
@@ -221,15 +231,11 @@ is 30.
 
 ## The n-th 1 bit
 
-`nth_one(x, n)` returns the position of the `n`th 1 bit of `x`. Both count
-from zero at the lowest bit. If `x` has no such bit, the result is the width
-of the type.
-
 With the instructions, `nth_one` deposits bit `n` with `x` as the mask and
 counts the trailing zeros.
 
-In software, `nth_one` does not use a `Mask`. Here `x` is the mask, and it
-is new on every call, so a `Mask` would build a table to place one bit.
+In software, a deposit would be slow here. `x` is the mask, and it is usually
+new on every call, so each call would build a table to place one bit.
 `nth_one` uses methods that need no table for `x`:
 
 - 8 and 16 bits: a lookup in a fixed table of all byte values, once per
