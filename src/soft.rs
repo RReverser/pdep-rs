@@ -296,6 +296,7 @@ fn clmul_prefix_xor(x: u64) -> u64 {
 /// - `$Store` is the integer that a table keeps each of its values in:
 ///   `$T` or a wider one. See [`narrow_store`].
 /// - `$nth_one` is the `nth_one_*` function for `$T`.
+/// - `$prep` says what `prep` does: `computed` or `looked_up`.
 /// - `$clmul` is the `cfg` condition under which `prep_fast` uses
 ///   `clmul_prefix_xor`.
 macro_rules! width {
@@ -325,6 +326,36 @@ macro_rules! width {
         moves
     }};
 
+    // `prep` that does the work.
+    (@prep computed, $T:ty) => {
+        /// Makes the table for `mask`.
+        #[inline]
+        pub const fn prep(mask: $T) -> Table {
+            compute(mask)
+        }
+    };
+
+    // `prep` for a width with few enough masks to keep every table.
+    (@prep looked_up, $T:ty) => {
+        /// The table for every mask.
+        const TABLES: [Table; 1 << <$T>::BITS] = {
+            let mut tables = [compute(0); 1 << <$T>::BITS];
+            let mut mask = 0;
+            while mask < tables.len() {
+                tables[mask] = compute(mask as $T);
+                mask += 1;
+            }
+            tables
+        };
+
+        /// Returns the table for `mask`. The tables for all masks are made
+        /// at compile time.
+        #[inline(always)]
+        pub const fn prep(mask: $T) -> Table {
+            TABLES[mask as usize]
+        }
+    };
+
     (
         $w:ident,
         $T:ty,
@@ -332,6 +363,7 @@ macro_rules! width {
         $Store:ty,
         $steps:literal,
         $nth_one:ident,
+        $prep:ident,
         $clmul:meta
     ) => {
         /// The software implementation for one width. The
@@ -349,9 +381,9 @@ macro_rules! width {
                 moves: [$Store; $steps],
             }
 
-            /// Makes the table for `mask`.
+            /// Makes the table for `mask` with shifts alone.
             #[inline]
-            pub const fn prep(mask: $T) -> Table {
+            const fn compute(mask: $T) -> Table {
                 let moves = width!(@moves $Store, $Reg, $steps, mask, |x| {
                     let mut x = x;
                     let mut shift = 1;
@@ -366,6 +398,8 @@ macro_rules! width {
                     moves,
                 }
             }
+
+            width!(@prep $prep, $T);
 
             /// Like [`prep`], but not `const`, and so free to use a
             /// carry-less multiplication.
@@ -451,8 +485,19 @@ mod narrow_store {
     pub type U16 = u16;
 }
 
+// A byte has few enough masks to keep the table of each: 1 KiB in all, or
+// 4 KiB with 32-bit values.
+width!(
+    w8,
+    u8,
+    u32,
+    super::narrow_store::U8,
+    3,
+    nth_one_u8,
+    looked_up,
+    any()
+);
 // A carry-less multiplication only beats the plain shifts on wider words.
-width!(w8, u8, u32, super::narrow_store::U8, 3, nth_one_u8, any());
 width!(
     w16,
     u16,
@@ -460,6 +505,7 @@ width!(
     super::narrow_store::U16,
     4,
     nth_one_u16,
+    computed,
     any()
 );
 
@@ -473,6 +519,7 @@ macro_rules! wide {
             $T,
             $steps,
             $nth_one,
+            computed,
             // Where `clmul_prefix_xor` exists.
             any(
                 all(target_arch = "x86_64", target_feature = "pclmulqdq"),
