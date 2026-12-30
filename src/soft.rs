@@ -488,8 +488,7 @@ macro_rules! width {
                 let mut x = x as $Reg & table.mask as $Reg;
                 let mut i = 0;
                 while i < $steps {
-                    let moved = x & table.moves[i] as $Reg;
-                    x = (x ^ moved) | (moved >> (1 << i));
+                    x = extract_step!(x, table.moves[i] as $Reg, 1 << i);
                     i += 1;
                 }
                 x as $T
@@ -652,6 +651,34 @@ fn clmul_moves<const STEPS: usize>(_mask: u64) -> Option<[u64; STEPS]> {
     None
 }
 
+/// One step of extract: the bits of `$x` under `$mv` move right by
+/// `$shift`, and the others stay.
+///
+/// Arm has an instruction for "and not". With it, the bits that stay and
+/// the bits that move come from `$x` at the same time, and the step is
+/// two instructions deep.
+#[cfg(any(target_arch = "arm", target_arch = "aarch64"))]
+macro_rules! extract_step {
+    ($x:expr, $mv:expr, $shift:expr) => {{
+        let (x, mv) = ($x, $mv);
+        (x & !mv) | ((x & mv) >> $shift)
+    }};
+}
+
+/// One step of extract: the bits of `$x` under `$mv` move right by
+/// `$shift`, and the others stay.
+///
+/// Without an instruction for "and not", the bits that stay cost one
+/// instruction less as `$x` without the bits that move.
+#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+macro_rules! extract_step {
+    ($x:expr, $mv:expr, $shift:expr) => {{
+        let x = $x;
+        let moved = x & $mv;
+        (x ^ moved) | (moved >> $shift)
+    }};
+}
+
 /// The integers that the tables for 8 and 16 bits keep each value in.
 ///
 /// Arm computes in 32 bits or more. When a table has narrower values, the
@@ -768,10 +795,8 @@ macro_rules! halves {
             let mut hi = (x >> HALF) as $Half & $half::mask(&table.hi);
             let mut i = 0;
             while i < table.lo.moves.len() {
-                let moved_lo = lo & table.lo.moves[i] as $Half;
-                let moved_hi = hi & table.hi.moves[i] as $Half;
-                lo = (lo ^ moved_lo) | (moved_lo >> (1 << i));
-                hi = (hi ^ moved_hi) | (moved_hi >> (1 << i));
+                lo = extract_step!(lo, table.lo.moves[i] as $Half, 1 << i);
+                hi = extract_step!(hi, table.hi.moves[i] as $Half, 1 << i);
                 i += 1;
             }
             join(lo, hi, table.lo_ones)
