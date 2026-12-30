@@ -1,9 +1,6 @@
 #![no_std]
 #![doc = include_str!("../README.md")]
 
-use core::fmt;
-use core::hash::Hash;
-
 /// Defines, in a hardware backend that has `pdep32`, `pext32`, `pdep64` and
 /// `pext64`, what `arch.rs` defines for the software one. Here a prepared
 /// mask is just the mask.
@@ -166,26 +163,47 @@ mod w128 {
     }
 }
 
+/// What [`Word`] is made of. Other crates cannot name these items, so they
+/// can neither implement `Word` nor use what is in here.
 mod sealed {
-    pub trait Sealed {}
+    use core::fmt;
+    use core::hash::Hash;
+
+    /// What masks and values have in common with what a `Mask` stores.
+    pub trait Value: Copy + Eq + Hash + fmt::Debug {}
+
+    impl<T: Copy + Eq + Hash + fmt::Debug> Value for T {}
+
+    /// The integer that a `Word` is, or for `usize` the one it is as wide
+    /// as.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Width {
+        W8,
+        W16,
+        W32,
+        W64,
+        W128,
+    }
+
+    pub trait SealedWord: Value {
+        /// What a `Mask` of this type stores.
+        type Prepared: Value;
+
+        /// Which integer this type is, for code that cannot call the
+        /// methods below because it is `const`.
+        const WIDTH: Width;
+
+        fn prepare(mask: Self) -> Self::Prepared;
+
+        fn mask_of(prepared: &Self::Prepared) -> Self;
+
+        fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self;
+
+        fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self;
+    }
 }
 
-/// What masks and values have in common with what a [`Mask`] stores.
-#[doc(hidden)]
-pub trait Value: Copy + Eq + Hash + fmt::Debug {}
-
-impl<T: Copy + Eq + Hash + fmt::Debug> Value for T {}
-
-/// The integer that a [`Word`] is, or for `usize` the one it is as wide as.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug)]
-pub enum Width {
-    W8,
-    W16,
-    W32,
-    W64,
-    W128,
-}
+use sealed::{SealedWord, Width};
 
 /// Returns `a` as another integer of the same size.
 ///
@@ -225,7 +243,7 @@ macro_rules! by_width {
         )
     };
     (@match $T:ty, $w:ident, $soft:ident, $body:expr, $($Width:ident: $wide:path, $software:path;)*) => {
-        match <$T as Word>::WIDTH {$(
+        match <$T as SealedWord>::WIDTH {$(
             Width::$Width => {
                 #[allow(unused_imports)]
                 use crate::{$wide as $w, $software as $soft};
@@ -237,28 +255,7 @@ macro_rules! by_width {
 
 /// The integers that can be masks and values: `u8`, `u16`, `u32`, `u64`,
 /// `u128` and `usize`.
-pub trait Word: Value + sealed::Sealed {
-    /// What a [`Mask`] of this type stores.
-    #[doc(hidden)]
-    type Prepared: Value;
-
-    /// Which integer this type is, for code that cannot call the methods
-    /// below because it is `const`.
-    #[doc(hidden)]
-    const WIDTH: Width;
-
-    #[doc(hidden)]
-    fn prepare(mask: Self) -> Self::Prepared;
-
-    #[doc(hidden)]
-    fn mask_of(prepared: &Self::Prepared) -> Self;
-
-    #[doc(hidden)]
-    fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self;
-
-    #[doc(hidden)]
-    fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self;
-}
+pub trait Word: sealed::SealedWord {}
 
 /// A mask for [`deposit`](Self::deposit) and [`extract`](Self::extract) at
 /// run time.
@@ -421,9 +418,9 @@ impl<T: Word> SoftwareMask<T> {
 
 macro_rules! word {
     ($T:ty, $Word:ty, $w:ident, $Width:ident) => {
-        impl sealed::Sealed for $T {}
+        impl Word for $T {}
 
-        impl Word for $T {
+        impl SealedWord for $T {
             type Prepared = $w::P;
 
             // `by_width` relies on this being the width of `$Word` and of
