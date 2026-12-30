@@ -161,8 +161,9 @@ that work as a small table:
   makes it up to 3 times faster. x86 asks the CPU at run time, and uses
   `pclmulqdq` only on a CPU that is fast at it. Little-endian 64-bit PowerPC
   always has one. AArch64 needs `aes`, RISC-V needs `zbc` or `zbkc`, and
-  IBM Z needs `vector`, enabled in the build. For `u8`, `Mask::new` reads
-  the table from a fixed set of all 256.
+  IBM Z needs `vector`, enabled in the build. AArch64 uses it for `u64` and
+  `u128` only. For `u8`, `Mask::new` reads the table from a fixed set of all
+  256.
 - `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple

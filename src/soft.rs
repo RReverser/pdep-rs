@@ -272,10 +272,15 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 /// intrinsics for them into a trip to the general registers and back in
 /// every step.
 ///
-/// A mask narrower than 64 bits is passed with zeros above it.
+/// Only for 64 bits. A table for fewer bits takes shorter shifts, and the
+/// cores that run instructions in order make it faster with those: their
+/// vector instructions are slow.
 #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
+    if STEPS < 6 {
+        return None;
+    }
     let mut moves = [0; STEPS];
     let mut m = mask;
     let mut mk = !mask << 1;
