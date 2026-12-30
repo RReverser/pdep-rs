@@ -940,8 +940,8 @@ halves!(w64, u64, w32, u32, together);
     target_arch = "arm"
 )))]
 halves!(w64, u64, w32, u32, apart);
-// Many AArch64 and RISC-V cores run instructions in order too.
-#[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
+// Many AArch64 cores run instructions in order too.
+#[cfg(target_arch = "aarch64")]
 halves!(w128, u128, w64, u64, together);
-#[cfg(not(any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[cfg(not(target_arch = "aarch64"))]
 halves!(w128, u128, w64, u64, apart);
