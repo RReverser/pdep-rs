@@ -11,21 +11,21 @@ Both take a value and a mask, and the mask marks some bit positions.
 packs them together at the bottom, keeping their order. The bits at unmarked
 positions are dropped.
 
-```text
-           7   6   5   4   3   2   1   0
-         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-value    │ a │ b │ c │ d │ e │ f │ g │ h │
-         ├───┼───┼───┼───┼───┼───┼───┼───┤
-mask     │ 0 │ 1 │ 1 │ 0 │ 1 │ 0 │ 0 │ 1 │
-         └───┴───┴───┴───┴───┴───┴───┴───┘
-               │   │       │           │
-               │   │       └───────┐   │
-               │   └───────────┐   │   │
-               └───────────┐   │   │   │
-                           ▼   ▼   ▼   ▼
-         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-result   │ 0 │ 0 │ 0 │ 0 │ b │ c │ e │ h │
-         └───┴───┴───┴───┴───┴───┴───┴───┘
+```mermaid
+block-beta
+  columns 9
+  lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
+  lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
+  space:9
+  lr["result"] r7["0"] r6["0"] r5["0"] r4["0"] r3["b"] r2["c"] r1["e"] r0["h"]
+  m6 --> r3
+  m5 --> r2
+  m3 --> r1
+  m0 --> r0
+  classDef label fill:none,stroke:none
+  classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
+  class lv,lm,lr label
+  class v6,v5,v3,v0,m6,m5,m3,m0,r3,r2,r1,r0 picked
 ```
 
 **Deposit** (`pdep`) is the way back: it takes bits from the bottom of the
@@ -33,33 +33,36 @@ value, as many as there are marked positions, and spreads them out to those
 positions, keeping their order. The unmarked positions get zeros, and the
 rest of the value is dropped.
 
-```text
-           7   6   5   4   3   2   1   0
-         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-value    │ a │ b │ c │ d │ e │ f │ g │ h │
-         └───┴───┴───┴───┴───┴───┴───┴───┘
-                           │   │   │   │
-               ┌───────────┘   │   │   │
-               │   ┌───────────┘   │   │
-               │   │       ┌───────┘   │
-               ▼   ▼       ▼           ▼
-         ┌───┬───┬───┬───┬───┬───┬───┬───┐
-result   │ 0 │ e │ f │ 0 │ g │ 0 │ 0 │ h │
-         ├───┼───┼───┼───┼───┼───┼───┼───┤
-mask     │ 0 │ 1 │ 1 │ 0 │ 1 │ 0 │ 0 │ 1 │
-         └───┴───┴───┴───┴───┴───┴───┴───┘
+```mermaid
+block-beta
+  columns 9
+  lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
+  space:9
+  lr["result"] r7["0"] r6["e"] r5["f"] r4["0"] r3["g"] r2["0"] r1["0"] r0["h"]
+  lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
+  v3 --> r6
+  v2 --> r5
+  v1 --> r3
+  v0 --> r0
+  classDef label fill:none,stroke:none
+  classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
+  class lv,lm,lr label
+  class v3,v2,v1,v0,m6,m5,m3,m0,r6,r5,r3,r0 picked
 ```
 
 With a mask of one contiguous run, these are the familiar "shift and mask"
-for reading and writing a bit field. The point is that the marked positions
-can be anywhere, and the cost stays the same. Some things that makes cheap:
+for reading and writing a
+[bit field](https://en.wikipedia.org/wiki/Bit_field). The point is that the
+marked positions can be anywhere, and the cost stays the same. Some things
+that makes cheap:
 
 - reading or writing a field that is split into several pieces, or several
   fields at once;
-- interleaving the bits of coordinates into a Morton code, and separating
+- interleaving the bits of coordinates into a
+  [Morton code](https://en.wikipedia.org/wiki/Z-order_curve), and separating
   them again;
 - turning the squares a chess piece can be blocked on into a dense table
-  index;
+  index ([PEXT bitboards](https://www.chessprogramming.org/BMI2#PEXTBitboards));
 - finding the n-th set bit of a word: deposit `1 << n` into the word, and
   count the trailing zeros of the result.
 
@@ -105,7 +108,8 @@ dependencies.
 ### x86
 
 AMD processors before Zen 3 (Excavator, Zen, Zen+, Zen 2, and Hygon's
-derivatives) have BMI2 but implement `PDEP` and `PEXT` in slow microcode, so
+derivatives) have [BMI2](https://en.wikipedia.org/wiki/X86_Bit_manipulation_instruction_set#BMI2)
+but implement `PDEP` and `PEXT` in slow [microcode](https://en.wikipedia.org/wiki/Microcode), so
 having the feature is not a reason to use it. The crate therefore looks at
 the CPU the first time it is used, and takes the software backend if BMI2 is
 missing or the CPU is one of those. This works the same whether or not the
@@ -161,7 +165,8 @@ above except x86 with the run-time check), `Mask<T>` is the mask and nothing
 else, and `MASK.extract(x)` is the same single instruction as `x.pext(mask)`.
 
 Everywhere else it is what makes the software backend usable. That backend
-uses the compress and expand networks from *Hacker's Delight*, where nearly
+uses the compress and expand networks from
+[*Hacker's Delight*](https://en.wikipedia.org/wiki/Hacker%27s_Delight), where nearly
 all the work depends on the mask alone, and `Mask` does that part once:
 
 - `Mask::extract` and `Mask::deposit` are a fixed sequence of about 30
@@ -169,7 +174,7 @@ all the work depends on the mask alone, and `Mask` does that part once:
   data. If the mask is a constant, the compiler folds the table into the code
   and drops the steps that mask doesn't need.
 - `x.pext(mask)` and `x.pdep(mask)` have to redo the preparation on every
-  call. They use a carry-less multiplication for it where the target has one
+  call. They use a [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product) for it where the target has one
   (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or `zbkc` on RISC-V), but
   they remain an order of magnitude slower than a prepared mask.
 
