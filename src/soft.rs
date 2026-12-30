@@ -610,7 +610,8 @@ macro_rules! halves {
     // two at the same time.
     (@steps apart, $T:ty, $half:ident, $Half:ty) => {
         /// Moves the bits of `x` under the mask to the low bits.
-        #[inline]
+        // Out of line, a call with a new table stores the table first.
+        #[inline(always)]
         pub const fn pext(table: &Table, x: $T) -> $T {
             let lo = $half::pext(&table.lo, x as $Half);
             let hi = $half::pext(&table.hi, (x >> HALF) as $Half);
@@ -618,7 +619,8 @@ macro_rules! halves {
         }
 
         /// Moves the low bits of `x` to the set bits of the mask.
-        #[inline]
+        // Out of line, a call with a new table stores the table first.
+        #[inline(always)]
         pub const fn pdep(table: &Table, x: $T) -> $T {
             let lo = $half::pdep(&table.lo, x as $Half);
             let hi = $half::pdep(&table.hi, high_half(x, table.lo_ones));
