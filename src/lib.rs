@@ -14,10 +14,8 @@ macro_rules! hardware_api {
     };
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
-            pub type P = $T;
-
             #[inline(always)]
-            pub const fn from_table(table: &crate::soft::$w::Table) -> P {
+            pub const fn from_table(table: &crate::soft::$w::Table) -> $T {
                 table.mask
             }
         }
@@ -103,8 +101,6 @@ mod w128 {
     use crate::arch::w64;
     use crate::sealed::SealedWord;
 
-    pub type P = [w64::P; 2];
-
     const fn split(x: u128) -> [u64; 2] {
         [x as u64, (x >> 64) as u64]
     }
@@ -114,25 +110,25 @@ mod w128 {
     }
 
     #[inline]
-    pub const fn from_table([lo, hi]: &soft::Table) -> P {
+    pub const fn from_table([lo, hi]: &soft::Table) -> <u128 as SealedWord>::Prepared {
         [w64::from_table(lo), w64::from_table(hi)]
     }
 
     impl SealedWord for u128 {
-        type Prepared = P;
+        type Prepared = [<u64 as SealedWord>::Prepared; 2];
 
         #[inline]
-        fn prepare(mask: Self) -> P {
+        fn prepare(mask: Self) -> Self::Prepared {
             split(mask).map(u64::prepare)
         }
 
         #[inline(always)]
-        fn mask_of([lo, hi]: &P) -> Self {
+        fn mask_of([lo, hi]: &Self::Prepared) -> Self {
             join(u64::mask_of(lo), u64::mask_of(hi))
         }
 
         #[inline]
-        fn deposit_prepared([lo, hi]: &P, x: Self) -> Self {
+        fn deposit_prepared([lo, hi]: &Self::Prepared, x: Self) -> Self {
             let x_hi = (x >> u64::mask_of(lo).count_ones()) as u64;
             join(
                 u64::deposit_prepared(lo, x as u64),
@@ -141,7 +137,7 @@ mod w128 {
         }
 
         #[inline]
-        fn extract_prepared([lo, hi]: &P, x: Self) -> Self {
+        fn extract_prepared([lo, hi]: &Self::Prepared, x: Self) -> Self {
             let [x_lo, x_hi] = split(x);
             let (lo_bits, hi_bits) = (
                 u64::extract_prepared(lo, x_lo),
@@ -227,9 +223,9 @@ const unsafe fn prepared<P: Copy, T: Word>(prepared: P) -> T::Prepared {
 /// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
 /// the software implementation's module for the integer that `$T` is.
 ///
-/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, and the
-/// implementation for each integer takes `Prepared` from the module of its
-/// size.
+/// Inside `$body`, `$w::from_table` returns a `$T::Prepared`: `Word` is
+/// sealed, and the module for each size returns the `Prepared` of the
+/// integer of that size.
 macro_rules! by_width {
     ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
         by_width!(@match $T, $w, $soft, $body,
@@ -409,8 +405,8 @@ impl<T: Word> SoftwareMask<T> {
     pub const fn to_mask(&self) -> Mask<T> {
         by_width!(T, |w, soft| {
             let table = soft::prep(word(self.0));
-            // SAFETY: `w::P` is `T::Prepared`, see `by_width`.
-            Mask(unsafe { prepared::<w::P, T>(w::from_table(&table)) })
+            // SAFETY: `w::from_table` returns a `T::Prepared`, see `by_width`.
+            Mask(unsafe { prepared::<_, T>(w::from_table(&table)) })
         })
     }
 }
