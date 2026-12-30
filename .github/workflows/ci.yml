@@ -3,21 +3,11 @@ name: CI
 on: [push]
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-        # The software backend, then whatever the runner's CPU offers.
-        rustflags: ["", "-C target-cpu=native"]
-        include:
-          # `native` doesn't turn this on, though the runner's CPU has it.
-          - os: ubuntu-24.04-arm
-            rustflags: -C target-feature=+sve2-bitperm
-    runs-on: ${{ matrix.os }}
+  probe:
+    runs-on: ubuntu-24.04-arm
     env:
-      RUSTFLAGS: ${{ matrix.rustflags }}
+      RUSTFLAGS: -C target-cpu=native -C target-feature=+sve2-bitperm
     steps:
-      - run: grep -m1 Features /proc/cpuinfo; grep -m3 -E 'CPU (implementer|part)' /proc/cpuinfo
-      - run: rustc --print cfg -C target-cpu=native | grep target_feature | tr '\n' ' '
-      - run: rustc --print target-cpus | head -3
+      - uses: actions/checkout@v4
+      - run: cargo run --release --example widths
+      - run: cargo run --release --example widths
