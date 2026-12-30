@@ -8,29 +8,33 @@ macro_rules! width {
 
             pub type P = soft::Table;
 
-            #[inline]
-            pub fn prep(mask: $T) -> P {
-                soft::prep_fast(mask)
-            }
-
             #[inline(always)]
             pub const fn from_table(table: &soft::Table) -> P {
                 *table
             }
+        }
+
+        impl crate::sealed::SealedWord for $T {
+            type Prepared = $w::P;
+
+            #[inline]
+            fn prepare(mask: Self) -> $w::P {
+                crate::soft::$w::prep_fast(mask)
+            }
 
             #[inline(always)]
-            pub const fn mask(p: &P) -> $T {
-                p.mask
+            fn mask_of(table: &$w::P) -> Self {
+                table.mask
             }
 
             #[inline]
-            pub fn pdep(p: &P, x: $T) -> $T {
-                soft::pdep(p, x)
+            fn deposit_prepared(table: &$w::P, x: Self) -> Self {
+                crate::soft::$w::pdep(table, x)
             }
 
             #[inline]
-            pub fn pext(p: &P, x: $T) -> $T {
-                soft::pext(p, x)
+            fn extract_prepared(table: &$w::P, x: Self) -> Self {
+                crate::soft::$w::pext(table, x)
             }
         }
     };

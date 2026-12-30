@@ -14,33 +14,35 @@ macro_rules! hardware_api {
     };
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
-            use crate::soft::$w as soft;
-
             pub type P = $T;
 
             #[inline(always)]
-            pub fn prep(mask: $T) -> P {
+            pub const fn from_table(table: &crate::soft::$w::Table) -> P {
+                table.mask
+            }
+        }
+
+        impl crate::sealed::SealedWord for $T {
+            type Prepared = $T;
+
+            #[inline(always)]
+            fn prepare(mask: Self) -> Self {
                 mask
             }
 
             #[inline(always)]
-            pub const fn from_table(table: &soft::Table) -> P {
-                table.mask
+            fn mask_of(mask: &Self) -> Self {
+                *mask
             }
 
             #[inline(always)]
-            pub const fn mask(p: &P) -> $T {
-                *p
+            fn deposit_prepared(mask: &Self, x: Self) -> Self {
+                $pdep(x as $Via, *mask as $Via) as $T
             }
 
             #[inline(always)]
-            pub fn pdep(p: &P, x: $T) -> $T {
-                super::$pdep(x as $Via, *p as $Via) as $T
-            }
-
-            #[inline(always)]
-            pub fn pext(p: &P, x: $T) -> $T {
-                super::$pext(x as $Via, *p as $Via) as $T
+            fn extract_prepared(mask: &Self, x: Self) -> Self {
+                $pext(x as $Via, *mask as $Via) as $T
             }
         }
     };
@@ -93,14 +95,13 @@ macro_rules! hardware_api {
 mod arch;
 mod soft;
 
-use arch::{w8, w16, w32, w64};
-
-/// `u128` with the same interface as the widths the backends provide, done
-/// one half of the mask at a time. The only connection between the halves is
-/// that the low half of the mask accounts for as many of the low bits of the
-/// compact value as it has set bits.
+/// `u128` with what the backends provide for the other widths, done one half
+/// of the mask at a time. The only connection between the halves is that the
+/// low half of the mask accounts for as many of the low bits of the compact
+/// value as it has set bits.
 mod w128 {
     use crate::arch::w64;
+    use crate::sealed::SealedWord;
 
     pub type P = [w64::P; 2];
 
@@ -113,30 +114,41 @@ mod w128 {
     }
 
     #[inline]
-    pub fn prep(mask: u128) -> P {
-        split(mask).map(w64::prep)
-    }
-
-    #[inline]
     pub const fn from_table([lo, hi]: &soft::Table) -> P {
         [w64::from_table(lo), w64::from_table(hi)]
     }
 
-    #[inline(always)]
-    pub const fn mask([lo, hi]: &P) -> u128 {
-        join(w64::mask(lo), w64::mask(hi))
-    }
+    impl SealedWord for u128 {
+        type Prepared = P;
 
-    #[inline]
-    pub fn pdep([lo, hi]: &P, x: u128) -> u128 {
-        let x_hi = (x >> w64::mask(lo).count_ones()) as u64;
-        join(w64::pdep(lo, x as u64), w64::pdep(hi, x_hi))
-    }
+        #[inline]
+        fn prepare(mask: Self) -> P {
+            split(mask).map(u64::prepare)
+        }
 
-    #[inline]
-    pub fn pext([lo, hi]: &P, x: u128) -> u128 {
-        let [x_lo, x_hi] = split(x);
-        w64::pext(lo, x_lo) as u128 | (w64::pext(hi, x_hi) as u128) << w64::mask(lo).count_ones()
+        #[inline(always)]
+        fn mask_of([lo, hi]: &P) -> Self {
+            join(u64::mask_of(lo), u64::mask_of(hi))
+        }
+
+        #[inline]
+        fn deposit_prepared([lo, hi]: &P, x: Self) -> Self {
+            let x_hi = (x >> u64::mask_of(lo).count_ones()) as u64;
+            join(
+                u64::deposit_prepared(lo, x as u64),
+                u64::deposit_prepared(hi, x_hi),
+            )
+        }
+
+        #[inline]
+        fn extract_prepared([lo, hi]: &P, x: Self) -> Self {
+            let [x_lo, x_hi] = split(x);
+            let (lo_bits, hi_bits) = (
+                u64::extract_prepared(lo, x_lo),
+                u64::extract_prepared(hi, x_hi),
+            );
+            lo_bits as u128 | (hi_bits as u128) << u64::mask_of(lo).count_ones()
+        }
     }
 
     /// The same for the software implementation alone.
@@ -191,7 +203,14 @@ mod sealed {
 
         /// Which integer this type is, for code that cannot call the
         /// methods below because it is `const`.
-        const WIDTH: Width;
+        const WIDTH: Width = match size_of::<Self>() {
+            1 => Width::W8,
+            2 => Width::W16,
+            4 => Width::W32,
+            8 => Width::W64,
+            16 => Width::W128,
+            _ => panic!("not an integer that the crate knows"),
+        };
 
         fn prepare(mask: Self) -> Self::Prepared;
 
@@ -230,8 +249,9 @@ const unsafe fn prepared<P: Copy, T: Word>(prepared: P) -> T::Prepared {
 /// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
 /// the software implementation's module for the integer that `$T` is.
 ///
-/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, and its
-/// implementations set `WIDTH` and `Prepared` from the same module.
+/// Inside `$body`, `$w::P` is `$T::Prepared`: `Word` is sealed, `WIDTH` is
+/// the size of the integer, and the implementation for each integer takes
+/// `Prepared` from the module of its size.
 macro_rules! by_width {
     ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
         by_width!(@match $T, $w, $soft, $body,
@@ -416,48 +436,41 @@ impl<T: Word> SoftwareMask<T> {
     }
 }
 
-macro_rules! word {
-    ($T:ty, $Word:ty, $w:ident, $Width:ident) => {
-        impl Word for $T {}
+impl Word for u8 {}
+impl Word for u16 {}
+impl Word for u32 {}
+impl Word for u64 {}
+impl Word for u128 {}
+impl Word for usize {}
 
-        impl SealedWord for $T {
-            type Prepared = $w::P;
-
-            // `by_width` relies on this being the width of `$Word` and of
-            // the `$w` that `Prepared` comes from.
-            const WIDTH: Width = Width::$Width;
-
-            #[inline]
-            fn prepare(mask: Self) -> Self::Prepared {
-                $w::prep(mask as $Word)
-            }
-
-            #[inline]
-            fn mask_of(prepared: &Self::Prepared) -> Self {
-                $w::mask(prepared) as $T
-            }
-
-            #[inline]
-            fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self {
-                $w::pdep(prepared, x as $Word) as $T
-            }
-
-            #[inline]
-            fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self {
-                $w::pext(prepared, x as $Word) as $T
-            }
-        }
-    };
-}
-
-word!(u8, u8, w8, W8);
-word!(u16, u16, w16, W16);
-word!(u32, u32, w32, W32);
-word!(u64, u64, w64, W64);
-word!(u128, u128, w128, W128);
 #[cfg(target_pointer_width = "16")]
-word!(usize, u16, w16, W16);
+type Pointer = u16;
 #[cfg(target_pointer_width = "32")]
-word!(usize, u32, w32, W32);
+type Pointer = u32;
 #[cfg(target_pointer_width = "64")]
-word!(usize, u64, w64, W64);
+type Pointer = u64;
+
+/// `usize` is the integer of its width.
+impl SealedWord for usize {
+    type Prepared = <Pointer as SealedWord>::Prepared;
+
+    #[inline(always)]
+    fn prepare(mask: Self) -> Self::Prepared {
+        Pointer::prepare(mask as Pointer)
+    }
+
+    #[inline(always)]
+    fn mask_of(prepared: &Self::Prepared) -> Self {
+        Pointer::mask_of(prepared) as usize
+    }
+
+    #[inline(always)]
+    fn deposit_prepared(prepared: &Self::Prepared, x: Self) -> Self {
+        Pointer::deposit_prepared(prepared, x as Pointer) as usize
+    }
+
+    #[inline(always)]
+    fn extract_prepared(prepared: &Self::Prepared, x: Self) -> Self {
+        Pointer::extract_prepared(prepared, x as Pointer) as usize
+    }
+}

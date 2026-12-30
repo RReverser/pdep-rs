@@ -117,6 +117,7 @@ macro_rules! width {
     ($w:ident, $T:ty, $Via:ty, $pdep:ident, $pext:ident) => {
         pub(crate) mod $w {
             use super::{Bmi2, bmi2};
+            use crate::sealed::SealedWord;
             use crate::soft::$w as soft;
 
             #[derive(Clone, Copy, Debug)]
@@ -134,7 +135,7 @@ macro_rules! width {
             impl PartialEq for P {
                 #[inline]
                 fn eq(&self, other: &Self) -> bool {
-                    mask(self) == mask(other)
+                    <$T>::mask_of(self) == <$T>::mask_of(other)
                 }
             }
 
@@ -143,34 +144,13 @@ macro_rules! width {
             impl core::hash::Hash for P {
                 #[inline]
                 fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-                    mask(self).hash(state);
-                }
-            }
-
-            // Everything is inlined, so that a mask made and used in one
-            // place needs no memory, and the compiler can see which kind it
-            // is. The only call is the one that looks at the CPU, which
-            // happens once.
-
-            #[inline(always)]
-            pub fn prep(mask: $T) -> P {
-                match bmi2() {
-                    Some(bmi2) => P::Hardware(bmi2, mask),
-                    None => P::Table(soft::prep_fast(mask)),
+                    <$T>::mask_of(self).hash(state);
                 }
             }
 
             #[inline(always)]
             pub const fn from_table(table: &soft::Table) -> P {
                 P::Table(*table)
-            }
-
-            #[inline(always)]
-            pub const fn mask(p: &P) -> $T {
-                match p {
-                    P::Hardware(_, mask) => *mask,
-                    P::Table(table) => table.mask,
-                }
             }
 
             #[inline(always)]
@@ -183,25 +163,50 @@ macro_rules! width {
                 bmi2.$pext(x as $Via, mask as $Via) as $T
             }
 
-            #[inline(always)]
-            pub fn pdep(p: &P, x: $T) -> $T {
-                match p {
-                    P::Hardware(bmi2, mask) => hardware_pdep(*bmi2, x, *mask),
-                    P::Table(table) => match bmi2() {
-                        Some(bmi2) => hardware_pdep(bmi2, x, table.mask),
-                        None => soft::pdep(table, x),
-                    },
-                }
-            }
+            // Everything is inlined, so that a mask made and used in one
+            // place needs no memory, and the compiler can see which kind it
+            // is. The only call is the one that looks at the CPU, which
+            // happens once.
 
-            #[inline(always)]
-            pub fn pext(p: &P, x: $T) -> $T {
-                match p {
-                    P::Hardware(bmi2, mask) => hardware_pext(*bmi2, x, *mask),
-                    P::Table(table) => match bmi2() {
-                        Some(bmi2) => hardware_pext(bmi2, x, table.mask),
-                        None => soft::pext(table, x),
-                    },
+            impl SealedWord for $T {
+                type Prepared = P;
+
+                #[inline(always)]
+                fn prepare(mask: Self) -> P {
+                    match bmi2() {
+                        Some(bmi2) => P::Hardware(bmi2, mask),
+                        None => P::Table(soft::prep_fast(mask)),
+                    }
+                }
+
+                #[inline(always)]
+                fn mask_of(p: &P) -> Self {
+                    match p {
+                        P::Hardware(_, mask) => *mask,
+                        P::Table(table) => table.mask,
+                    }
+                }
+
+                #[inline(always)]
+                fn deposit_prepared(p: &P, x: Self) -> Self {
+                    match p {
+                        P::Hardware(bmi2, mask) => hardware_pdep(*bmi2, x, *mask),
+                        P::Table(table) => match bmi2() {
+                            Some(bmi2) => hardware_pdep(bmi2, x, table.mask),
+                            None => soft::pdep(table, x),
+                        },
+                    }
+                }
+
+                #[inline(always)]
+                fn extract_prepared(p: &P, x: Self) -> Self {
+                    match p {
+                        P::Hardware(bmi2, mask) => hardware_pext(*bmi2, x, *mask),
+                        P::Table(table) => match bmi2() {
+                            Some(bmi2) => hardware_pext(bmi2, x, table.mask),
+                            None => soft::pext(table, x),
+                        },
+                    }
                 }
             }
         }
