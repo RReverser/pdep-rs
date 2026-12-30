@@ -49,8 +49,8 @@ assert_eq!(middle.extract(0xABCD), 0xBC);
 assert_eq!(middle.deposit(0xBC), 0x0BC0);
 
 // Masks prepared at compile time, used at run time.
-const EVEN_BITS: Mask<u64> = SoftwareMask::new(0x5555_5555_5555_5555_u64).to_mask();
-const ODD_BITS: Mask<u64> = SoftwareMask::new(0xAAAA_AAAA_AAAA_AAAA_u64).to_mask();
+const EVEN_BITS: Mask<u64> = Mask::<u64>::new_const(0x5555_5555_5555_5555);
+const ODD_BITS: Mask<u64> = Mask::<u64>::new_const(0xAAAA_AAAA_AAAA_AAAA);
 
 /// Interleaves the bits of `x` and `y` (a Morton code).
 fn interleave(x: u32, y: u32) -> u64 {
@@ -65,10 +65,10 @@ assert_eq!(INTERLEAVED, 0b0101);
 ```
 
 - `Mask<T>`: `deposit` and `extract` with the best implementation for the
-  CPU. Use it at run time.
+  CPU. Use it at run time. `Mask::new` makes one at run time, and
+  `Mask::<T>::new_const` at compile time.
 - `SoftwareMask<T>`: the same methods, always in software, which makes them
-  `const fn`. Use it in `const` code. `to_mask` turns one into a `Mask<T>`
-  at compile time.
+  `const fn`. Use it in `const` code.
 - `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
 
 No dependencies, `no_std`, and no `unsafe` outside the calls to CPU
@@ -154,7 +154,7 @@ that work as a small table:
   on targets that have one (`pclmulqdq` on x86-64, `aes` on AArch64, `zbc` or
   `zbkc` on RISC-V). This is most of the cost, so keep the `Mask` if the same
   mask is used again.
-- `SoftwareMask::to_mask` builds the table at compile time. The compiler then
+- `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple
   instructions for 64 bits, branch-free and data-independent.

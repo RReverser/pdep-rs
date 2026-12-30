@@ -161,6 +161,11 @@ macro_rules! tests {
                 assert_eq!(EXTRACTED, reference_pext(VALUE, BITS));
                 assert_eq!(MASK.deposit(VALUE), DEPOSITED);
                 assert_eq!(MASK.extract(VALUE), EXTRACTED);
+
+                const SHORTCUT: Mask<$T> = Mask::<$T>::new_const(BITS);
+                assert_eq!(SHORTCUT, MASK);
+                assert_eq!(SHORTCUT.deposit(VALUE), DEPOSITED);
+                assert_eq!(SHORTCUT.extract(VALUE), EXTRACTED);
             }
         }
     };

@@ -209,7 +209,7 @@ pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
 /// ```
 ///
 /// A mask that is known at compile time can be prepared at compile time too,
-/// with [`SoftwareMask::to_mask`].
+/// with `Mask::<T>::new_const`.
 #[derive(Clone, Copy)]
 pub struct Mask<T: Word>(T::Prepared);
 
@@ -381,6 +381,26 @@ macro_rules! word {
             pub const fn to_mask(&self) -> Mask<$T> {
                 use $soft as soft;
                 Mask($w::from_table(&soft::prep(self.0 as $Word)))
+            }
+        }
+
+        impl Mask<$T> {
+            /// Prepares a mask at compile time, for use at run time on any
+            /// CPU. Short for `SoftwareMask::new(mask).to_mask()`.
+            ///
+            /// This is a separate function for each type, so the call must
+            /// name the type: `Mask::<u64>::new_const(mask)`.
+            ///
+            /// ```
+            /// use pdep::Mask;
+            ///
+            /// const EVEN_BITS: Mask<u64> = Mask::<u64>::new_const(0x5555_5555_5555_5555);
+            /// assert_eq!(EVEN_BITS.deposit(0b11), 0b101);
+            /// ```
+            #[inline]
+            #[must_use]
+            pub const fn new_const(mask: $T) -> Self {
+                SoftwareMask::new(mask).to_mask()
             }
         }
     };
