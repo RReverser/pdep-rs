@@ -194,7 +194,8 @@ their mask in the rows with `Mask::new`.
 | software: `Mask::new` and `extract`, no carry-less multiplication | 74, 104 | 27, 45 |
 
 The Skylake row with a carry-less multiplication is for a build that
-requires `pclmulqdq`. With the run-time check, the first number is 30.
+requires `pclmulqdq` and `avx2`. With the run-time check, the first number
+is 30.
 
 ## The n-th 1 bit
 
