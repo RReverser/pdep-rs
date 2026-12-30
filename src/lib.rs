@@ -209,36 +209,35 @@ const fn word<A: Word, B: Word>(a: A) -> B {
     unsafe { core::mem::transmute_copy(&a) }
 }
 
-/// Returns `prepared` as what a [`Mask<T>`] stores.
-///
-/// # Safety
-///
-/// `P` is `T::Prepared`.
-const unsafe fn prepared<P: Copy, T: Word>(prepared: P) -> T::Prepared {
-    assert!(size_of::<P>() == size_of::<T::Prepared>());
-    // SAFETY: the caller promises that this is a copy to the same type.
+/// Returns what a [`Mask<A>`] stores as what a [`Mask<B>`] stores, for
+/// integers of the same size.
+const fn prepared<A: Word, B: Word>(prepared: A::Prepared) -> B::Prepared {
+    assert!(size_of::<A>() == size_of::<B>());
+    assert!(size_of::<A::Prepared>() == size_of::<B::Prepared>());
+    // SAFETY: `Word` is sealed. Its implementations of one size are either
+    // one type or `usize` and the integer of its width, and `usize` takes
+    // its `Prepared` from that integer. So this is a copy to the same type.
     unsafe { core::mem::transmute_copy(&prepared) }
 }
 
-/// Evaluates `$body` with `$w` and `$soft` naming the backend's module and
-/// the software implementation's module for the integer that `$T` is.
-///
-/// Inside `$body`, `$w::from_table` returns a `$T::Prepared`: `Word` is
-/// sealed, and the module for each size returns the `Prepared` of the
-/// integer of that size.
+/// Evaluates `$body` for the integer that `$T` is as wide as: `$Int` names
+/// that integer, `$w` the backend's module for it and `$soft` the software
+/// implementation's.
 macro_rules! by_width {
-    ($T:ty, |$w:ident, $soft:ident| $body:expr) => {
-        by_width!(@match $T, $w, $soft, $body,
-            1: arch::w8, soft::w8;
-            2: arch::w16, soft::w16;
-            4: arch::w32, soft::w32;
-            8: arch::w64, soft::w64;
-            16: w128, w128::soft;
+    ($T:ty, |$Int:ident, $w:ident, $soft:ident| $body:expr) => {
+        by_width!(@match $T, $Int, $w, $soft, $body,
+            u8: arch::w8, soft::w8;
+            u16: arch::w16, soft::w16;
+            u32: arch::w32, soft::w32;
+            u64: arch::w64, soft::w64;
+            u128: w128, w128::soft;
         )
     };
-    (@match $T:ty, $w:ident, $soft:ident, $body:expr, $($size:literal: $wide:path, $software:path;)*) => {
+    (@match $T:ty, $Int:ident, $w:ident, $soft:ident, $body:expr, $($int:ty: $wide:path, $software:path;)*) => {
         match size_of::<$T>() {
-            $($size => {
+            $(n if n == size_of::<$int>() => {
+                #[allow(dead_code)]
+                type $Int = $int;
                 #[allow(unused_imports)]
                 use crate::{$wide as $w, $software as $soft};
                 $body
@@ -383,7 +382,7 @@ impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn deposit(&self, x: T) -> T {
-        by_width!(T, |w, soft| word(soft::pdep(
+        by_width!(T, |Int, w, soft| word(soft::pdep(
             &soft::prep(word(self.0)),
             word(x)
         )))
@@ -393,7 +392,7 @@ impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn extract(&self, x: T) -> T {
-        by_width!(T, |w, soft| word(soft::pext(
+        by_width!(T, |Int, w, soft| word(soft::pext(
             &soft::prep(word(self.0)),
             word(x)
         )))
@@ -403,10 +402,9 @@ impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn to_mask(&self) -> Mask<T> {
-        by_width!(T, |w, soft| {
+        by_width!(T, |Int, w, soft| {
             let table = soft::prep(word(self.0));
-            // SAFETY: `w::from_table` returns a `T::Prepared`, see `by_width`.
-            Mask(unsafe { prepared::<_, T>(w::from_table(&table)) })
+            Mask(prepared::<Int, T>(w::from_table(&table)))
         })
     }
 }
