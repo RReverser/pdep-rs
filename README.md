@@ -180,10 +180,10 @@ that work as a small table:
 
   The multiplication halves the cost of `Mask::new` on a model of the
   [Neoverse V2](https://www.arm.com/products/silicon-ip-cpu/neoverse/neoverse-v2).
-  Models of small cores that run instructions in order, like the
+  On models of small cores that run instructions in order, like the
   [Cortex-A55](https://www.arm.com/products/silicon-ip-cpu/cortex-a/cortex-a55),
-  gain nothing from it, and the check costs them up to a half more. A
-  build for such cores only can leave out `std`.
+  the result is between a tenth less and a half more. A build for such cores
+  only can leave out `std`.
 - `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple

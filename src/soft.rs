@@ -261,117 +261,151 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     Clmul::get().map(|_: Clmul| unsafe { clmul_moves_in_vectors(mask) })
 }
 
-/// Returns the `moves` of the table for `mask`: `width!`'s `@moves` with
-/// one carry-less multiplication a step.
+/// The carry-less multiplication of AArch64.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+mod pmull {
+    use core::arch::{aarch64::*, asm};
+
+    /// Proof that this CPU has PMULL for 64-bit integers, which is part of
+    /// the `aes` feature.
+    ///
+    /// Only [`Pmull::get`] makes one.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Pmull(());
+
+    impl Pmull {
+        /// Returns the proof, if this CPU has the instruction. A build
+        /// that does not require `aes` asks the operating system for it,
+        /// which takes `std`.
+        #[inline(always)]
+        pub fn get() -> Option<Self> {
+            #[cfg(not(target_feature = "aes"))]
+            if !std::arch::is_aarch64_feature_detected!("aes") {
+                return None;
+            }
+            Some(Self(()))
+        }
+
+        /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
+        /// multiplication by all ones.
+        ///
+        /// The instruction is written out because a function that enables
+        /// `aes` for the intrinsic would stay a call in a build that does
+        /// not require `aes`.
+        #[inline]
+        #[target_feature(enable = "neon")]
+        pub fn prefix_xor(self, x: uint64x1_t) -> uint64x1_t {
+            let product: uint64x1_t;
+            // SAFETY: `self` proves that the CPU has the instruction, which
+            // only reads and writes the registers.
+            unsafe {
+                asm_of_feature!(
+                    "aes",
+                    // This code may be inlined into a crate built without
+                    // the feature, as doctests are.
+                    ".arch_extension aes",
+                    "pmull {product:v}.1q, {x:v}.1d, {ones:v}.1d",
+                    product = lateout(vreg) product,
+                    x = in(vreg) x,
+                    ones = in(vreg) u64::MAX,
+                );
+            }
+            product
+        }
+    }
+
+    /// Returns `x` as it is, in a vector register.
+    ///
+    /// The compiler cannot see through this. Otherwise it would find that
+    /// `x` is also needed in a general register, and would do the work of
+    /// the vector register there, with a trip back in every step.
+    #[inline]
+    #[target_feature(enable = "neon")]
+    pub fn in_vector_register(mut x: uint64x1_t) -> uint64x1_t {
+        // SAFETY: there is no instruction here, only a comment for the
+        // assembler.
+        unsafe {
+            asm!(
+                "/* {x:v} */",
+                x = inout(vreg) x,
+                options(pure, nomem, nostack, preserves_flags),
+            );
+        }
+        x
+    }
+}
+
+/// Returns the `moves` of the table for each of `masks`: `width!`'s
+/// `@moves` with one carry-less multiplication a step.
 ///
 /// The steps form two chains. The chain through `mk` has the
 /// multiplication, which works in a vector register, and so `mk` stays in
 /// one. The chain through `m` is shorter in the general registers.
 ///
-/// The instructions are written out because the compiler turns the
-/// intrinsics for them into a trip to the general registers and back in
-/// every step.
+/// Each step is done for every mask before the next step. A core that runs
+/// instructions in order then works on one mask while the multiplication
+/// for another is under way.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[inline]
+#[target_feature(enable = "neon")]
+fn clmul_moves_in_vectors<const STEPS: usize, const MASKS: usize>(
+    pmull: pmull::Pmull,
+    masks: [u64; MASKS],
+) -> [[u64; STEPS]; MASKS] {
+    use core::arch::aarch64::*;
+
+    let mut moves = [[0; STEPS]; MASKS];
+    let mut m = masks;
+    let mut mk = masks.map(|mask| vcreate_u64(!mask << 1));
+    let mut i = 0;
+    while i < STEPS {
+        let mut mp = [vcreate_u64(0); MASKS];
+        for k in 0..MASKS {
+            mp[k] = pmull.prefix_xor(mk[k]);
+            mk[k] = pmull::in_vector_register(vbic_u64(mk[k], mp[k]));
+        }
+        for k in 0..MASKS {
+            let mv = vget_lane_u64::<0>(mp[k]) & m[k];
+            moves[k][i] = mv;
+            m[k] = (m[k] ^ mv) | (mv >> (1 << i));
+        }
+        i += 1;
+    }
+    moves
+}
+
+/// Returns the `moves` of the table for each of `masks`, made with
+/// carry-less multiplications, if this CPU has the instruction.
 ///
 /// Only for 64 bits. A table for fewer bits takes shorter shifts, and the
 /// cores that run instructions in order make it faster with those: their
 /// vector instructions are slow.
-///
-/// A build that does not require the `aes` feature asks the operating
-/// system for it, which takes `std`.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
+#[inline(always)]
+fn clmul_moves_of_each<const STEPS: usize, const MASKS: usize>(
+    masks: [u64; MASKS],
+) -> Option<[[u64; STEPS]; MASKS]> {
+    if STEPS < 6 {
+        return None;
+    }
+    let pmull = pmull::Pmull::get()?;
+    // SAFETY: every AArch64 target of Rust that has `aes` or `std` has
+    // NEON, which is the feature of `clmul_moves_in_vectors`.
+    Some(unsafe { clmul_moves_in_vectors(pmull, masks) })
+}
+
+/// [`clmul_moves_of_each`] for one mask.
 #[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
-    if STEPS < 6 {
-        return None;
-    }
-    #[cfg(not(target_feature = "aes"))]
-    if !std::arch::is_aarch64_feature_detected!("aes") {
-        return None;
-    }
-    let mut moves = [0; STEPS];
-    let mut m = mask;
-    let mut mk = !mask << 1;
-    let mut i = 0;
-    while i < STEPS {
-        let mp: u64;
-        // SAFETY: `pmull` on 64-bit integers is part of the `aes` feature.
-        // Either the build requires a CPU with it, or the check above
-        // found it. The instructions only read and write the registers.
-        unsafe {
-            asm_of_feature!(
-                "aes",
-                // This code may be inlined into a crate built without the
-                // feature, as doctests are.
-                ".arch_extension aes",
-                // The low half of the product by all ones is
-                // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
-                "pmull {mp_v:v}.1q, {mk:v}.1d, {ones:v}.1d",
-                "bic {mk:v}.8b, {mk:v}.8b, {mp_v:v}.8b",
-                "fmov {mp}, {mp_v:d}",
-                mk = inout(vreg) mk,
-                ones = in(vreg) u64::MAX,
-                mp_v = out(vreg) _,
-                mp = lateout(reg) mp,
-            );
-        }
-        let mv = mp & m;
-        moves[i] = mv;
-        m = (m ^ mv) | (mv >> (1 << i));
-        i += 1;
-    }
-    Some(moves)
+    clmul_moves_of_each([mask]).map(|[moves]| moves)
 }
 
-/// Returns the `moves` of the tables for two masks, as [`clmul_moves`]
-/// does for one.
-///
-/// Each step is written for one mask and then for the other. A core that
-/// runs instructions in order then works on one mask while the
-/// multiplication for the other is under way.
+/// [`clmul_moves_of_each`] for two masks.
 #[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
 #[inline(always)]
 fn clmul_moves_pair<const STEPS: usize>(masks: [u64; 2]) -> Option<[[u64; STEPS]; 2]> {
-    if STEPS < 6 {
-        return None;
-    }
-    #[cfg(not(target_feature = "aes"))]
-    if !std::arch::is_aarch64_feature_detected!("aes") {
-        return None;
-    }
-    let mut moves = [[0; STEPS]; 2];
-    let [mut m0, mut m1] = masks;
-    let (mut mk0, mut mk1) = (!m0 << 1, !m1 << 1);
-    let mut i = 0;
-    while i < STEPS {
-        let (mp0, mp1): (u64, u64);
-        // SAFETY: as in `clmul_moves`.
-        unsafe {
-            asm_of_feature!(
-                "aes",
-                ".arch_extension aes",
-                "pmull {mp0_v:v}.1q, {mk0:v}.1d, {ones:v}.1d",
-                "pmull {mp1_v:v}.1q, {mk1:v}.1d, {ones:v}.1d",
-                "bic {mk0:v}.8b, {mk0:v}.8b, {mp0_v:v}.8b",
-                "bic {mk1:v}.8b, {mk1:v}.8b, {mp1_v:v}.8b",
-                "fmov {mp0}, {mp0_v:d}",
-                "fmov {mp1}, {mp1_v:d}",
-                mk0 = inout(vreg) mk0,
-                mk1 = inout(vreg) mk1,
-                ones = in(vreg) u64::MAX,
-                mp0_v = out(vreg) _,
-                mp1_v = out(vreg) _,
-                mp0 = lateout(reg) mp0,
-                mp1 = lateout(reg) mp1,
-            );
-        }
-        let (mv0, mv1) = (mp0 & m0, mp1 & m1);
-        moves[0][i] = mv0;
-        moves[1][i] = mv1;
-        m0 = (m0 ^ mv0) | (mv0 >> (1 << i));
-        m1 = (m1 ^ mv1) | (mv1 >> (1 << i));
-        i += 1;
-    }
-    Some(moves)
+    clmul_moves_of_each(masks)
 }
 
 /// Returns the `moves` of the tables for two masks, each from
