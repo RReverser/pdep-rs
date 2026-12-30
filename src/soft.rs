@@ -240,28 +240,96 @@ pub fn nth_one_u64(x: u64, n: u32) -> u32 {
     start + nth_one_u32(half, n)
 }
 
-/// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
-/// multiplication by all ones.
+/// Returns the `moves` of the table for `mask`: `width!`'s `@moves`,
+/// done in vector registers with one carry-less multiplication a step.
+///
+/// The steps form one long chain, and a carry-less multiplication works in
+/// a vector register. Keeping the whole chain there saves a trip to the
+/// general registers and back in every step.
+///
+/// A mask narrower than 64 bits is passed with zeros above it.
 #[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
-#[inline(always)]
-#[allow(dead_code)]
-fn clmul_prefix_xor(x: u64) -> u64 {
+#[inline]
+#[target_feature(enable = "pclmulqdq")]
+fn clmul_moves_in_vectors<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
     use core::arch::x86_64::*;
-    // SAFETY: `pclmulqdq` (and so SSE2) is enabled for the whole crate.
-    unsafe {
-        let product = _mm_clmulepi64_si128(_mm_cvtsi64_si128(x as i64), _mm_set1_epi8(-1), 0);
-        _mm_cvtsi128_si64(product) as u64
+
+    let ones = _mm_set1_epi8(-1);
+    // Only the low half of each register is in use.
+    let mut m = _mm_cvtsi64_si128(mask as i64);
+    let mut mk = _mm_cvtsi64_si128((!mask << 1) as i64);
+    let mut moves = [0; STEPS];
+    let mut i = 0;
+    while i < STEPS {
+        // The low half of the product by all ones is
+        // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
+        let mp = _mm_clmulepi64_si128(mk, ones, 0);
+        let mv = _mm_and_si128(mp, m);
+        moves[i] = _mm_cvtsi128_si64(mv) as u64;
+        let moved = _mm_srl_epi64(mv, _mm_cvtsi32_si128(1 << i));
+        m = _mm_or_si128(_mm_xor_si128(m, mv), moved);
+        mk = _mm_andnot_si128(mp, mk);
+        i += 1;
     }
+    moves
 }
 
-/// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
-/// multiplication by all ones.
+/// [`clmul_moves_in_vectors`] for callers without `#[target_feature]`.
+#[cfg(all(target_arch = "x86_64", target_feature = "pclmulqdq"))]
+#[inline(always)]
+fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
+    // SAFETY: this function exists only in a build that enables the
+    // feature of `clmul_moves_in_vectors` for the whole crate.
+    unsafe { clmul_moves_in_vectors(mask) }
+}
+
+/// Returns the `moves` of the table for `mask`: `width!`'s `@moves` with
+/// one carry-less multiplication a step.
+///
+/// The steps form two chains. The chain through `mk` has the
+/// multiplication, which works in a vector register, and so `mk` stays in
+/// one. The chain through `m` is shorter in the general registers.
+///
+/// The instructions are written out because the compiler turns the
+/// intrinsics for them into a trip to the general registers and back in
+/// every step.
+///
+/// A mask narrower than 64 bits is passed with zeros above it.
 #[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
 #[inline(always)]
-#[allow(dead_code)]
-fn clmul_prefix_xor(x: u64) -> u64 {
-    // SAFETY: `aes` (which provides PMULL) is enabled for the whole crate.
-    unsafe { core::arch::aarch64::vmull_p64(x, u64::MAX) as u64 }
+fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
+    let mut moves = [0; STEPS];
+    let mut m = mask;
+    let mut mk = !mask << 1;
+    let mut i = 0;
+    while i < STEPS {
+        let mp: u64;
+        // SAFETY: `pmull` on 64-bit integers is part of the `aes` feature,
+        // and this function exists only in a build that requires a CPU
+        // with it; the instructions only read and write the registers.
+        unsafe {
+            core::arch::asm!(
+                // This code may be inlined into a crate built without the
+                // feature, as doctests are.
+                ".arch_extension aes",
+                // The low half of the product by all ones is
+                // `mk ^ (mk << 1) ^ (mk << 2) ^ ...`.
+                "pmull {mp_v:v}.1q, {mk:v}.1d, {ones:v}.1d",
+                "bic {mk:v}.8b, {mk:v}.8b, {mp_v:v}.8b",
+                "fmov {mp}, {mp_v:d}",
+                mk = inout(vreg) mk,
+                ones = in(vreg) u64::MAX,
+                mp_v = out(vreg) _,
+                mp = lateout(reg) mp,
+                options(pure, nomem, nostack, preserves_flags),
+            );
+        }
+        let mv = mp & m;
+        moves[i] = mv;
+        m = (m ^ mv) | (mv >> (1 << i));
+        i += 1;
+    }
+    moves
 }
 
 /// Returns `x ^ (x << 1) ^ (x << 2) ^ ...`, with one carry-less
@@ -271,7 +339,6 @@ fn clmul_prefix_xor(x: u64) -> u64 {
     any(target_feature = "zbc", target_feature = "zbkc")
 ))]
 #[inline(always)]
-#[allow(dead_code)]
 fn clmul_prefix_xor(x: u64) -> u64 {
     let product: u64;
     // SAFETY: `clmul` is provided by both Zbc and Zbkc, one of which is
@@ -298,7 +365,7 @@ fn clmul_prefix_xor(x: u64) -> u64 {
 /// - `$nth_one` is the `nth_one_*` function for `$T`.
 /// - `$prep` says what `prep` does: `computed` or `looked_up`.
 /// - `$clmul` is the `cfg` condition under which `prep_fast` uses
-///   `clmul_prefix_xor`.
+///   `clmul_moves`.
 macro_rules! width {
     // Evaluates to the `moves` of the table for `$mask`, with `$prefix_xor`
     // computing `x ^ (x << 1) ^ (x << 2) ^ ...` of `$x`.
@@ -406,12 +473,10 @@ macro_rules! width {
             #[cfg($clmul)]
             #[inline(always)]
             pub fn prep_fast(mask: $T) -> Table {
-                let moves = width!(@moves $Store, $Reg, $steps, mask, |x| {
-                    super::clmul_prefix_xor(x as u64) as $Reg
-                });
+                let moves = super::clmul_moves::<$steps>(mask.into());
                 Table {
                     mask: mask as $Store,
-                    moves,
+                    moves: moves.map(|mv| mv as $Store),
                 }
             }
 
@@ -466,6 +531,20 @@ macro_rules! width {
     };
 }
 
+/// Returns the `moves` of the table for `mask`: `width!`'s `@moves` with
+/// one carry-less multiplication a step. This instruction works in the
+/// general registers.
+///
+/// A mask narrower than 64 bits is passed with zeros above it.
+#[cfg(all(
+    target_arch = "riscv64",
+    any(target_feature = "zbc", target_feature = "zbkc")
+))]
+#[inline(always)]
+fn clmul_moves<const STEPS: usize>(mask: u64) -> [u64; STEPS] {
+    width!(@moves u64, u64, STEPS, mask, |x| clmul_prefix_xor(x))
+}
+
 /// The integers that the tables for 8 and 16 bits keep each value in.
 ///
 /// Arm computes in 32 bits or more. When a table has narrower values, the
@@ -497,7 +576,8 @@ width!(
     looked_up,
     any()
 );
-// A carry-less multiplication only beats the plain shifts on wider words.
+// A carry-less multiplication is worth its fixed cost for 16 bits only on
+// AArch64. For wider integers it is worth it wherever there is one.
 width!(
     w16,
     u16,
@@ -506,7 +586,7 @@ width!(
     4,
     nth_one_u16,
     computed,
-    any()
+    all(target_arch = "aarch64", target_feature = "aes")
 );
 
 /// `width!` for a width that is worth a carry-less multiplication.
@@ -520,7 +600,7 @@ macro_rules! wide {
             $steps,
             $nth_one,
             computed,
-            // Where `clmul_prefix_xor` exists.
+            // Where `clmul_moves` exists.
             any(
                 all(target_arch = "x86_64", target_feature = "pclmulqdq"),
                 all(target_arch = "aarch64", target_feature = "aes"),
