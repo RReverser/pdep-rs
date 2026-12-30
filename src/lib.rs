@@ -128,6 +128,29 @@ mod soft;
 
 use core::hint::select_unpredictable;
 
+/// Deposit and extract for a 16-bit value with the 32-bit instruction.
+/// x86 has its own, which can take the value without widening it.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use arch::{pdep16, pext16};
+
+/// Deposit for a 16-bit value with the 32-bit instruction.
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+// As in `pdep128`.
+#[allow(unreachable_code)]
+fn pdep16(hardware: arch::Hardware, x: u16, mask: u32) -> u32 {
+    arch::pdep32(hardware, x.into(), mask)
+}
+
+/// Extract for a 16-bit value with the 32-bit instruction.
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+#[inline(always)]
+// As in `pdep128`.
+#[allow(unreachable_code)]
+fn pext16(hardware: arch::Hardware, x: u16, mask: u32) -> u32 {
+    arch::pext32(hardware, x.into(), mask)
+}
+
 /// Returns the number of set bits of `x`, on a CPU with the instructions.
 /// x86 has its own, because a build may not require the instruction for
 /// it.
@@ -274,8 +297,10 @@ use sealed::{SealedWord, Value};
 /// Implements [`SealedWord`] for each `$T` with:
 ///
 /// - `$width`, the module of [`soft`] for the type's width;
-/// - `$Via`, the integer that the instructions `$pdep` and `$pext` take.
-///   The types narrower than that are widened with zeros;
+/// - `$Via`, the integer that the instructions `$pdep` and `$pext` take
+///   as the mask and give as the result. The types narrower than that are
+///   widened with zeros. The value is cast to what the instruction takes
+///   it as;
 /// - `$nth_one`, the function that finds the `n`th set bit of a `$Via`
 ///   with the instruction.
 macro_rules! impl_words {
@@ -312,12 +337,12 @@ macro_rules! impl_words {
 
             #[inline(always)]
             fn hard_deposit(hardware: arch::Hardware, x: Self, mask: Self) -> Self {
-                $pdep(hardware, x as $Via, mask as $Via) as $T
+                $pdep(hardware, x as _, mask as $Via) as $T
             }
 
             #[inline(always)]
             fn hard_extract(hardware: arch::Hardware, x: Self, mask: Self) -> Self {
-                $pext(hardware, x as $Via, mask as $Via) as $T
+                $pext(hardware, x as _, mask as $Via) as $T
             }
 
             #[inline(always)]
@@ -336,7 +361,7 @@ macro_rules! impl_words {
 
 impl_words! {
     u8: w8, u32, arch::pdep32, arch::pext32, nth_one32;
-    u16: w16, u32, arch::pdep32, arch::pext32, nth_one32;
+    u16: w16, u32, pdep16, pext16, nth_one32;
     u32: w32, u32, arch::pdep32, arch::pext32, nth_one32;
     u64: w64, u64, arch::pdep64, arch::pext64, nth_one64;
     u128: w128, u128, pdep128, pext128, nth_one128;

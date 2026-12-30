@@ -144,14 +144,15 @@ mod bmi2 {
 }
 
 /// Defines the instructions that have a register of their width, each as
-/// the function of [`bmi2`] with the same name.
+/// the function `$intrinsic` of [`bmi2`]. The value is an `$X`, widened
+/// with zeros.
 #[cfg(target_feature = "bmi2")]
 macro_rules! instructions {
-    ($($name:ident: $T:ty, $instruction:literal, $register:literal;)*) => {$(
+    ($($name:ident: $X:ty, $T:ty, $intrinsic:ident, $instruction:literal, $register:literal;)*) => {$(
         #[inline(always)]
-        pub fn $name(_: Hardware, x: $T, mask: $T) -> $T {
+        pub fn $name(_: Hardware, x: $X, mask: $T) -> $T {
             // SAFETY: this build requires BMI2.
-            unsafe { bmi2::$name(x, mask) }
+            unsafe { bmi2::$intrinsic(x.into(), mask) }
         }
     )*};
 }
@@ -163,11 +164,18 @@ macro_rules! instructions {
 /// cannot put an intrinsic where the call is: it has to call a function
 /// that enables BMI2. An instruction that is written out has no such
 /// limit.
+///
+/// The value is an `$X`, in a register of the width of `$T` as it is.
+/// If `$X` is narrower, the rest of the register can hold anything: both
+/// instructions read no bit of the value above the highest bit of the
+/// mask.
 #[cfg(not(target_feature = "bmi2"))]
 macro_rules! instructions {
-    ($($name:ident: $T:ty, $instruction:literal, $register:literal;)*) => {$(
+    ($($name:ident: $X:ty, $T:ty, $intrinsic:ident, $instruction:literal, $register:literal;)*) => {$(
         #[inline(always)]
-        pub fn $name(_: Hardware, x: $T, mask: $T) -> $T {
+        pub fn $name(_: Hardware, x: $X, mask: $T) -> $T {
+            // The mask has no bit above the width of the value.
+            debug_assert!(mask <= <$T>::from(<$X>::MAX));
             let result: $T;
             // SAFETY: a `Hardware` exists only on a CPU found to have
             // BMI2; the instruction only reads and writes the registers.
@@ -189,14 +197,16 @@ macro_rules! instructions {
 }
 
 instructions! {
-    pdep32: u32, "pdep", ":e";
-    pext32: u32, "pext", ":e";
+    pdep16: u16, u32, pdep32, "pdep", ":e";
+    pext16: u16, u32, pext32, "pext", ":e";
+    pdep32: u32, u32, pdep32, "pdep", ":e";
+    pext32: u32, u32, pext32, "pext", ":e";
 }
 
 #[cfg(target_arch = "x86_64")]
 instructions! {
-    pdep64: u64, "pdep", "";
-    pext64: u64, "pext", "";
+    pdep64: u64, u64, pdep64, "pdep", "";
+    pext64: u64, u64, pext64, "pext", "";
 }
 
 /// 32-bit x86 has no 64-bit form, so this does one half of the mask at a
