@@ -312,25 +312,6 @@ word!(usize, u32, w32);
 #[cfg(target_pointer_width = "64")]
 word!(usize, u64, w64);
 
-/// Scatters the low bits of `x` to the positions of the set bits of `mask`.
-///
-/// Same as [`ParallelBits::pdep`].
-#[inline]
-#[must_use]
-pub fn pdep<T: ParallelBits>(x: T, mask: T) -> T {
-    x.pdep(mask)
-}
-
-/// Gathers the bits of `x` at the positions of the set bits of `mask` into
-/// the low bits of the result.
-///
-/// Same as [`ParallelBits::pext`].
-#[inline]
-#[must_use]
-pub fn pext<T: ParallelBits>(x: T, mask: T) -> T {
-    x.pext(mask)
-}
-
 /// A mask prepared for repeated use.
 ///
 /// Where the build is certain to have fast instructions, this is a plain

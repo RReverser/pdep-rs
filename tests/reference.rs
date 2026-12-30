@@ -63,8 +63,6 @@ macro_rules! tests {
 
                 assert_eq!(x.pdep(mask), deposited, "{x:#x}.pdep({mask:#x})");
                 assert_eq!(x.pext(mask), extracted, "{x:#x}.pext({mask:#x})");
-                assert_eq!(pdep::pdep(x, mask), deposited);
-                assert_eq!(pdep::pext(x, mask), extracted);
                 assert_eq!(
                     prepared.deposit(x),
                     deposited,
