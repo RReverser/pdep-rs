@@ -994,8 +994,4 @@ halves!(w64, u64, w32, u32, together);
     target_arch = "arm"
 )))]
 halves!(w64, u64, w32, u32, apart);
-// Many AArch64 cores run instructions in order too.
-#[cfg(target_arch = "aarch64")]
-halves!(w128, u128, w64, u64, together);
-#[cfg(not(target_arch = "aarch64"))]
 halves!(w128, u128, w64, u64, apart);
