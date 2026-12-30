@@ -445,6 +445,39 @@ fn clmul_prefix_xor(x: u64) -> u64 {
     product
 }
 
+/// Returns `x` as it is, in a general register.
+///
+/// The compiler cannot see through this. Two halves do the same steps, and
+/// it would otherwise do both at once in vector registers. That takes
+/// longer from start to end, because each vector instruction does.
+///
+/// This is only for a table made at run time. For one made at compile
+/// time, it would hide from the compiler which steps the mask does not
+/// need.
+#[cfg(target_arch = "aarch64")]
+#[allow(dead_code)]
+#[inline(always)]
+fn apart(mut x: u64) -> u64 {
+    // SAFETY: there is no instruction here, only a comment for the
+    // assembler.
+    unsafe {
+        core::arch::asm!(
+            "/* {x} */",
+            x = inout(reg) x,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    x
+}
+
+/// Other targets do not need the barrier.
+#[cfg(not(target_arch = "aarch64"))]
+#[allow(dead_code)]
+#[inline(always)]
+fn apart(x: u64) -> u64 {
+    x
+}
+
 /// Defines the module `$w` for the integer `$T` of `2^$steps` bits.
 ///
 /// - `$Reg` is the integer that the steps are computed in: `$T`, or a wider
@@ -508,13 +541,15 @@ macro_rules! width {
         #[allow(dead_code)]
         #[inline(always)]
         pub fn prep_fast_pair(masks: [$T; 2]) -> [Table; 2] {
-            match super::clmul_moves_pair::<$steps>(masks.map(u64::from)) {
+            let [first, mut second] = match super::clmul_moves_pair::<$steps>(masks.map(u64::from)) {
                 Some(moves) => [0, 1].map(|half| Table {
                     mask: masks[half] as $Store,
                     moves: moves[half].map(|mv| mv as $Store),
                 }),
                 None => masks.map(prep),
-            }
+            };
+            second.moves = second.moves.map(|mv| super::apart(mv.into()) as $Store);
+            [first, second]
         }
     };
 
