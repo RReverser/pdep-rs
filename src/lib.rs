@@ -497,10 +497,3 @@ impl<T: ParallelBits> Hash for Mask<T> {
         self.get().hash(state);
     }
 }
-
-/// Names what does the work, for this crate's tests to report: it is not
-/// part of the API.
-#[doc(hidden)]
-pub fn backend() -> &'static str {
-    arch::backend()
-}

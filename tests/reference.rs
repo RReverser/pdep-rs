@@ -195,12 +195,63 @@ fn mask_is_a_value() {
     assert!(HashSet::from([mask]).contains(&Mask::from(0xF0F0)));
 }
 
-/// With hardware support a prepared mask must cost nothing. (On x86 that
-/// depends on more than this test can see.)
+/// Whether this is an x86 CPU with BMI2 that isn't microcode, which on AMD
+/// and Hygon means Zen 3 (family 19h) or later.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+fn fast_bmi2() -> bool {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::__cpuid;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::__cpuid;
+
+    if !std::arch::is_x86_feature_detected!("bmi2") {
+        return false;
+    }
+    #[allow(unused_unsafe)] // Not needed on newer compilers.
+    let (vendor, version) = unsafe { (__cpuid(0), __cpuid(1).eax) };
+    let vendor = [vendor.ebx, vendor.edx, vendor.ecx].map(u32::to_le_bytes);
+    let slow_vendor =
+        [b"AuthenticAMD", b"HygonGenuine"].contains(&&vendor.as_flattened().try_into().unwrap());
+    let base_family = version >> 8 & 0xF;
+    let extended_family = if base_family == 0xF {
+        version >> 20 & 0xFF
+    } else {
+        0
+    };
+    !(slow_vendor && base_family + extended_family < 0x19)
+}
+
+/// Which backend the crate is supposed to be using here. The crate doesn't
+/// say, so this follows the same rules independently.
+fn backend() -> &'static str {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if fast_bmi2() {
+        return "bmi2";
+    }
+    if cfg!(all(
+        target_arch = "aarch64",
+        target_feature = "sve2-bitperm"
+    )) {
+        "sve2"
+    } else if cfg!(all(
+        target_arch = "powerpc64",
+        any(pdep_power10, target_feature = "power10-vector")
+    )) {
+        "power10"
+    } else if cfg!(all(
+        target_arch = "s390x",
+        target_feature = "miscellaneous-extensions-4"
+    )) {
+        "z17"
+    } else {
+        "software"
+    }
+}
+
+/// Where the build decides the backend, a prepared mask must cost nothing.
 #[test]
 fn mask_size() {
-    let x86 = cfg!(any(target_arch = "x86", target_arch = "x86_64"));
-    if pdep::backend() != "software" && !x86 {
+    if ["sve2", "power10", "z17"].contains(&backend()) {
         assert_eq!(size_of::<Mask<u8>>(), size_of::<u8>());
         assert_eq!(size_of::<Mask<u64>>(), size_of::<u64>());
         assert_eq!(size_of::<Mask<u128>>(), size_of::<u128>());
@@ -208,12 +259,12 @@ fn mask_size() {
     }
 }
 
-/// Lets a test run assert that it got the backend it meant to test.
+/// Reports which backend this run covers (see it with `cargo test --
+/// --nocapture`), and lets the run say which one it meant to cover.
 #[test]
 fn expected_backend() {
-    // Shown by `cargo test -- --nocapture`.
-    println!("backend: {}", pdep::backend());
+    println!("backend: {}", backend());
     if let Ok(expected) = std::env::var("PDEP_EXPECT_BACKEND") {
-        assert_eq!(pdep::backend(), expected);
+        assert_eq!(backend(), expected);
     }
 }

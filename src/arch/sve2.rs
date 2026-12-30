@@ -7,10 +7,6 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> &'static str {
-    "sve2"
-}
-
 // The instructions sit in functions that enable the feature themselves, so
 // that they still assemble when inlined into a crate built without it, as
 // doctests are.
