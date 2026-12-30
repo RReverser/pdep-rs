@@ -320,11 +320,17 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 #[inline(always)]
 fn clmul_prefix_xor(x: u64) -> u64 {
     let product: u64;
-    // SAFETY: `clmul` is provided by both Zbc and Zbkc, one of which is
-    // enabled for the whole crate; it only reads and writes the registers.
+    // SAFETY: `clmul` is provided by both Zbc and Zbkc, and this function
+    // exists only in a build that requires a CPU with one of them; the
+    // instruction only reads and writes the registers.
     unsafe {
         core::arch::asm!(
+            // This code may be inlined into a crate built without the
+            // extension, as doctests are.
+            ".option push",
+            ".option arch, +zbc",
             "clmul {product}, {x}, {ones}",
+            ".option pop",
             product = lateout(reg) product,
             x = in(reg) x,
             ones = in(reg) u64::MAX,
