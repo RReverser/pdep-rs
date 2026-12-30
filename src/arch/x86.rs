@@ -8,11 +8,6 @@
 //! Some builds can only run on such a CPU. There a mask is just the mask.
 //! In every other build, the `detect` module asks the CPU.
 
-#[cfg(target_arch = "x86")]
-use core::arch::x86::{_pdep_u32, _pext_u32};
-#[cfg(target_arch = "x86_64")]
-use core::arch::x86_64::{_pdep_u32, _pdep_u64, _pext_u32, _pext_u64};
-
 /// Proof that this CPU has BMI2 and executes it natively.
 ///
 /// Only two places make one: the build that requires such a CPU, and
@@ -111,8 +106,15 @@ impl Clmul {
 /// The instructions, in functions that enable BMI2 for themselves. Calling
 /// one is safe from code that has BMI2 and `unsafe` from code that does
 /// not.
+///
+/// This is for a build that requires BMI2. There, the compiler puts the
+/// instruction where the call is, and works out a call with known values.
+#[cfg(target_feature = "bmi2")]
 mod bmi2 {
-    use super::*;
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::{_pdep_u32, _pext_u32};
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::{_pdep_u32, _pdep_u64, _pext_u32, _pext_u64};
 
     #[inline]
     #[target_feature(enable = "bmi2")]
@@ -139,49 +141,84 @@ mod bmi2 {
     pub fn pext64(x: u64, mask: u64) -> u64 {
         _pext_u64(x, mask)
     }
-
-    /// 32-bit x86 has no 64-bit form, so this does one half of the mask at
-    /// a time.
-    #[cfg(target_arch = "x86")]
-    #[inline]
-    #[target_feature(enable = "bmi2")]
-    pub fn pdep64(x: u64, mask: u64) -> u64 {
-        let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
-        let x_hi = crate::soft::w64::high_half(x, mask_lo.count_ones());
-        u64::from(_pdep_u32(x as u32, mask_lo)) | u64::from(_pdep_u32(x_hi, mask_hi)) << 32
-    }
-
-    /// 32-bit x86 has no 64-bit form, so this does one half of the mask at
-    /// a time.
-    #[cfg(target_arch = "x86")]
-    #[inline]
-    #[target_feature(enable = "bmi2")]
-    pub fn pext64(x: u64, mask: u64) -> u64 {
-        let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
-        let lo = _pext_u32(x as u32, mask_lo);
-        let hi = _pext_u32((x >> 32) as u32, mask_hi);
-        crate::soft::w64::join(lo, hi, mask_lo.count_ones())
-    }
 }
 
-/// Defines the instructions that the crate expects of a backend, each as
+/// Defines the instructions that have a register of their width, each as
 /// the function of [`bmi2`] with the same name.
+#[cfg(target_feature = "bmi2")]
 macro_rules! instructions {
-    ($($name:ident: $T:ty;)*) => {$(
+    ($($name:ident: $T:ty, $instruction:literal, $register:literal;)*) => {$(
         #[inline(always)]
         pub fn $name(_: Hardware, x: $T, mask: $T) -> $T {
-            // SAFETY: a `Hardware` exists only where the build requires
-            // BMI2, or on a CPU found to have it.
+            // SAFETY: this build requires BMI2.
             unsafe { bmi2::$name(x, mask) }
         }
     )*};
 }
 
+/// Defines the instructions that have a register of their width, each
+/// written out.
+///
+/// This is for a build that does not require BMI2. There, the compiler
+/// cannot put an intrinsic where the call is: it has to call a function
+/// that enables BMI2. An instruction that is written out has no such
+/// limit.
+#[cfg(not(target_feature = "bmi2"))]
+macro_rules! instructions {
+    ($($name:ident: $T:ty, $instruction:literal, $register:literal;)*) => {$(
+        #[inline(always)]
+        pub fn $name(_: Hardware, x: $T, mask: $T) -> $T {
+            let result: $T;
+            // SAFETY: a `Hardware` exists only on a CPU found to have
+            // BMI2; the instruction only reads and writes the registers.
+            unsafe {
+                core::arch::asm!(
+                    concat!(
+                        $instruction,
+                        " {result", $register, "}, {x", $register, "}, {mask", $register, "}"
+                    ),
+                    result = lateout(reg) result,
+                    x = in(reg) x,
+                    mask = in(reg) mask,
+                    options(pure, nomem, nostack, preserves_flags),
+                );
+            }
+            result
+        }
+    )*};
+}
+
 instructions! {
-    pdep32: u32;
-    pext32: u32;
-    pdep64: u64;
-    pext64: u64;
+    pdep32: u32, "pdep", ":e";
+    pext32: u32, "pext", ":e";
+}
+
+#[cfg(target_arch = "x86_64")]
+instructions! {
+    pdep64: u64, "pdep", "";
+    pext64: u64, "pext", "";
+}
+
+/// 32-bit x86 has no 64-bit form, so this does one half of the mask at a
+/// time.
+#[cfg(target_arch = "x86")]
+#[inline(always)]
+pub fn pdep64(hardware: Hardware, x: u64, mask: u64) -> u64 {
+    let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
+    let x_hi = crate::soft::w64::high_half(x, mask_lo.count_ones());
+    u64::from(pdep32(hardware, x as u32, mask_lo))
+        | u64::from(pdep32(hardware, x_hi, mask_hi)) << 32
+}
+
+/// 32-bit x86 has no 64-bit form, so this does one half of the mask at a
+/// time.
+#[cfg(target_arch = "x86")]
+#[inline(always)]
+pub fn pext64(hardware: Hardware, x: u64, mask: u64) -> u64 {
+    let (mask_lo, mask_hi) = (mask as u32, (mask >> 32) as u32);
+    let lo = pext32(hardware, x as u32, mask_lo);
+    let hi = pext32(hardware, (x >> 32) as u32, mask_hi);
+    crate::soft::w64::join(lo, hi, mask_lo.count_ones())
 }
 
 // AMD has VAES, VPCLMULQDQ and AVX-512 only since Zen 3 or later, which is
