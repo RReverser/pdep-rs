@@ -112,8 +112,8 @@ Intel Ice Lake+.
 
 ### Other architectures
 
-The backend is fixed at compile time by the crate's target features, as in
-the `wide` crate. Enable them in `.cargo/config.toml`, for example:
+The backend is fixed at compile time by the crate's target features. Enable
+them in `.cargo/config.toml`, for example:
 
 ```toml
 [build]
