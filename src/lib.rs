@@ -158,6 +158,57 @@ fn pext128(hardware: arch::Hardware, x: u128, mask: u128) -> u128 {
     lo as u128 | (hi as u128) << mask_lo.count_ones()
 }
 
+/// Defines `$name`: the position of the `n`th set bit of an `$T`, with the
+/// instruction `$pdep`. A `0` without such a bit gives the width of `$T`.
+macro_rules! nth_one_by_deposit {
+    ($name:ident, $T:ty, $pdep:path) => {
+        #[inline(always)]
+        // As in `pdep128`.
+        #[allow(unreachable_code)]
+        fn $name(hardware: arch::Hardware, x: $T, n: u32) -> u32 {
+            // Bit `n` alone, or nothing if `$T` has no such bit.
+            let bit: $T = if n < <$T>::BITS { 1 << n } else { 0 };
+            // With `x` as the mask, bit `n` lands on the `n`th set bit of
+            // `x`. If `x` has no such bit, the result is zero, whose
+            // trailing zeros number the width of `$T`.
+            $pdep(hardware, bit, x).trailing_zeros()
+        }
+    };
+}
+
+/// Defines `$name`: the position of the `n`th set bit of an `$T`, with
+/// `$nth_one` on the half of `x` that holds the bit. The count of the low
+/// half says which half that is.
+macro_rules! nth_one_by_halves {
+    ($name:ident, $T:ty, $Half:ty, $nth_one:path) => {
+        #[inline(always)]
+        // As in `pdep128`.
+        #[allow(unreachable_code)]
+        fn $name(hardware: arch::Hardware, x: $T, n: u32) -> u32 {
+            let lo = x as $Half;
+            let in_lo = lo.count_ones();
+            // One expression for both halves, so that the compiler selects
+            // the half rather than branches.
+            let (half, n, start) = if n < in_lo {
+                (lo, n, 0)
+            } else {
+                ((x >> <$Half>::BITS) as $Half, n - in_lo, <$Half>::BITS)
+            };
+            // The width of a half for "no such bit" in the high half
+            // becomes the width of `$T`.
+            start + $nth_one(hardware, half, n)
+        }
+    };
+}
+
+nth_one_by_deposit!(nth_one32, u32, arch::pdep32);
+// 32-bit x86 has no 64-bit instruction.
+#[cfg(not(target_arch = "x86"))]
+nth_one_by_deposit!(nth_one64, u64, arch::pdep64);
+#[cfg(target_arch = "x86")]
+nth_one_by_halves!(nth_one64, u64, u32, nth_one32);
+nth_one_by_halves!(nth_one128, u128, u64, nth_one64);
+
 /// What [`Word`] is made of. Other crates cannot name these items, so they
 /// can neither implement `Word` nor use what is in here.
 mod sealed {
@@ -209,9 +260,11 @@ use sealed::{SealedWord, Value};
 ///
 /// - `$width`, the module of [`soft`] for the type's width;
 /// - `$Via`, the integer that the instructions `$pdep` and `$pext` take.
-///   The types narrower than that are widened with zeros.
+///   The types narrower than that are widened with zeros;
+/// - `$nth_one`, the function that finds the `n`th set bit of a `$Via`
+///   with the instruction.
 macro_rules! impl_words {
-    ($($(#[$cfg:meta])? $T:ident: $width:ident, $Via:ident, $pdep:path, $pext:path;)*) => {$(
+    ($($(#[$cfg:meta])? $T:ident: $width:ident, $Via:ident, $pdep:path, $pext:path, $nth_one:path;)*) => {$(
         $(#[$cfg])?
         // `usize` is cast to the integer of its width. For the other types
         // the casts do nothing.
@@ -259,29 +312,25 @@ macro_rules! impl_words {
 
             #[inline(always)]
             fn hard_nth_one(hardware: arch::Hardware, x: Self, n: u32) -> u32 {
-                // Bit `n` alone, or nothing if `$Via` has no such bit.
-                let bit: $Via = if n < <$Via>::BITS { 1 << n } else { 0 };
-                // With `x` as the mask, bit `n` lands on the `n`th set bit
-                // of `x`. If `x` has no such bit, the result is zero, whose
-                // trailing zeros number the width of `$Via`.
-                $pdep(hardware, bit, x as $Via).trailing_zeros().min(Self::BITS)
+                // "No such bit" is the width of `$Via` there.
+                $nth_one(hardware, x as $Via, n).min(Self::BITS)
             }
         }
     )*};
 }
 
 impl_words! {
-    u8: w8, u32, arch::pdep32, arch::pext32;
-    u16: w16, u32, arch::pdep32, arch::pext32;
-    u32: w32, u32, arch::pdep32, arch::pext32;
-    u64: w64, u64, arch::pdep64, arch::pext64;
-    u128: w128, u128, pdep128, pext128;
+    u8: w8, u32, arch::pdep32, arch::pext32, nth_one32;
+    u16: w16, u32, arch::pdep32, arch::pext32, nth_one32;
+    u32: w32, u32, arch::pdep32, arch::pext32, nth_one32;
+    u64: w64, u64, arch::pdep64, arch::pext64, nth_one64;
+    u128: w128, u128, pdep128, pext128, nth_one128;
     #[cfg(target_pointer_width = "16")]
-    usize: w16, u32, arch::pdep32, arch::pext32;
+    usize: w16, u32, arch::pdep32, arch::pext32, nth_one32;
     #[cfg(target_pointer_width = "32")]
-    usize: w32, u32, arch::pdep32, arch::pext32;
+    usize: w32, u32, arch::pdep32, arch::pext32, nth_one32;
     #[cfg(target_pointer_width = "64")]
-    usize: w64, u64, arch::pdep64, arch::pext64;
+    usize: w64, u64, arch::pdep64, arch::pext64, nth_one64;
 }
 
 /// Returns `a` as the type that it already is, under another name.
