@@ -26,31 +26,38 @@ pub struct Hardware(());
 ///
 /// The first CPUs with PCLMULQDQ run it as many micro-operations, which is
 /// slower than the shifts that it replaces. Every CPU with AVX2 is fast at
-/// it, so AVX2 is the test, although nothing here uses AVX2.
+/// it, and so are the small Intel cores with the SHA extensions and no
+/// AVX2. So one of the two is the test, although nothing here uses them.
 ///
 /// Only [`Clmul::get`] makes one.
 #[derive(Clone, Copy, Debug)]
 pub struct Clmul(());
 
 impl Clmul {
-    /// Returns the proof. This build requires a CPU with PCLMULQDQ and
-    /// AVX2.
-    #[cfg(all(target_feature = "pclmulqdq", target_feature = "avx2"))]
+    /// Returns the proof. This build requires a CPU that is fast at
+    /// PCLMULQDQ.
+    #[cfg(all(
+        target_feature = "pclmulqdq",
+        any(target_feature = "avx2", target_feature = "sha")
+    ))]
     #[inline(always)]
     pub fn get() -> Option<Self> {
         Some(Self(()))
     }
 
-    /// Returns the proof if this CPU has PCLMULQDQ and AVX2. The first call
+    /// Returns the proof if this CPU is fast at PCLMULQDQ. The first call
     /// asks the CPU. Every later call reads and compares one byte.
-    #[cfg(not(all(target_feature = "pclmulqdq", target_feature = "avx2")))]
+    #[cfg(not(all(
+        target_feature = "pclmulqdq",
+        any(target_feature = "avx2", target_feature = "sha")
+    )))]
     #[inline(always)]
     pub fn get() -> Option<Self> {
         use core::sync::atomic::{AtomicU8, Ordering};
 
         /// [`CPU`] before [`detect`] has run.
         const UNKNOWN: u8 = 0;
-        /// [`CPU`] on a CPU with PCLMULQDQ and AVX2.
+        /// [`CPU`] on a CPU that is fast at PCLMULQDQ.
         const PRESENT: u8 = 1;
         /// [`CPU`] on any other CPU.
         const ABSENT: u8 = 2;
@@ -72,12 +79,13 @@ impl Clmul {
             use core::arch::x86_64::{__cpuid, __cpuid_count};
 
             // CPUID is not available inside an SGX enclave, so trust the
-            // build, which does not require both features. Elsewhere, bit 1
-            // of leaf 1 is PCLMULQDQ and bit 5 of leaf 7 is AVX2.
+            // build, which does not require the features. Elsewhere, bit 1
+            // of leaf 1 is PCLMULQDQ, and bits 5 and 29 of leaf 7 are AVX2
+            // and SHA.
             let present = !cfg!(target_env = "sgx")
                 && __cpuid(0).eax >= 7
                 && __cpuid(1).ecx & 1 << 1 != 0
-                && __cpuid_count(7, 0).ebx & 1 << 5 != 0;
+                && __cpuid_count(7, 0).ebx & (1 << 5 | 1 << 29) != 0;
             CPU.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
             present.then_some(Clmul(()))
         }
