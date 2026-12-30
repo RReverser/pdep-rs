@@ -11,52 +11,14 @@ Both take a value and a mask, and the mask marks some bit positions.
 packs them together at the bottom, keeping their order. The bits at unmarked
 positions are dropped.
 
-```mermaid
-block-beta
-  columns 9
-  lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
-  lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
-  space:9
-  op["pext"] space:8
-  space:9
-  lr["result"] r7["0"] r6["0"] r5["0"] r4["0"] r3["b"] r2["c"] r1["e"] r0["h"]
-  m6 --> r3
-  m5 --> r2
-  m3 --> r1
-  m0 --> r0
-  classDef label fill:none,stroke:none
-  classDef op fill:none,stroke:none,font-weight:bold
-  class op op
-  classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
-  class lv,lm,lr label
-  class v6,v5,v3,v0,m6,m5,m3,m0,r3,r2,r1,r0 picked
-```
+![pext: the bits of abcdefgh at the positions set in the mask 01101001 (b, c, e and h) move down to the low end of the result, 0000bceh.](https://raw.githubusercontent.com/RReverser/pdep-rs/main/docs/pext.svg)
 
 **Deposit** (`pdep`) is the way back: it takes bits from the bottom of the
 value, as many as there are marked positions, and spreads them out to those
 positions, keeping their order. The unmarked positions get zeros, and the
 rest of the value is dropped.
 
-```mermaid
-block-beta
-  columns 9
-  lv["value"] v7["a"] v6["b"] v5["c"] v4["d"] v3["e"] v2["f"] v1["g"] v0["h"]
-  space:9
-  op["pdep"] space:8
-  space:9
-  lr["result"] r7["0"] r6["e"] r5["f"] r4["0"] r3["g"] r2["0"] r1["0"] r0["h"]
-  lm["mask"] m7["0"] m6["1"] m5["1"] m4["0"] m3["1"] m2["0"] m1["0"] m0["1"]
-  v3 --> r6
-  v2 --> r5
-  v1 --> r3
-  v0 --> r0
-  classDef label fill:none,stroke:none
-  classDef op fill:none,stroke:none,font-weight:bold
-  class op op
-  classDef picked fill:#1f6feb,stroke:#1f6feb,color:#fff
-  class lv,lm,lr label
-  class v3,v2,v1,v0,m6,m5,m3,m0,r6,r5,r3,r0 picked
-```
+![pdep: the low four bits of abcdefgh (e, f, g and h) move up to the positions set in the mask 01101001, giving 0ef0g00h.](https://raw.githubusercontent.com/RReverser/pdep-rs/main/docs/pdep.svg)
 
 With a mask of one contiguous run, these are the familiar "shift and mask"
 for reading and writing a
