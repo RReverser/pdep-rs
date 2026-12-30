@@ -1,6 +1,6 @@
 //! Checks every entry point against a bit-by-bit reference implementation.
 
-use pdep::{Backend, Mask, ParallelBits};
+use pdep::{Mask, ParallelBits};
 
 /// A xorshift generator: plenty for picking test inputs.
 struct Rng(u64);
@@ -202,7 +202,7 @@ fn mask_is_a_value() {
 #[test]
 fn mask_size() {
     let x86 = cfg!(any(target_arch = "x86", target_arch = "x86_64"));
-    if Backend::active().is_hardware() && !x86 {
+    if pdep::backend() != "software" && !x86 {
         assert_eq!(size_of::<Mask<u8>>(), size_of::<u8>());
         assert_eq!(size_of::<Mask<u64>>(), size_of::<u64>());
         assert_eq!(size_of::<Mask<u128>>(), size_of::<u128>());
@@ -214,8 +214,8 @@ fn mask_size() {
 #[test]
 fn expected_backend() {
     // Shown by `cargo test -- --nocapture`.
-    println!("backend: {:?}", Backend::active());
+    println!("backend: {}", pdep::backend());
     if let Ok(expected) = std::env::var("PDEP_EXPECT_BACKEND") {
-        assert_eq!(format!("{:?}", Backend::active()), expected);
+        assert_eq!(pdep::backend(), expected);
     }
 }

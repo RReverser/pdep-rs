@@ -1,8 +1,8 @@
 //! No hardware support on this target: everything goes through the software
 //! implementation, and a prepared mask is its precomputed table.
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Software
+pub(crate) fn backend() -> &'static str {
+    "software"
 }
 
 macro_rules! width {

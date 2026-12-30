@@ -3,8 +3,8 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Power10
+pub(crate) fn backend() -> &'static str {
+    "power10"
 }
 
 #[inline(always)]

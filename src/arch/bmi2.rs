@@ -4,8 +4,8 @@
 #[path = "bmi2_raw.rs"]
 mod raw;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Bmi2
+pub(crate) fn backend() -> &'static str {
+    "bmi2"
 }
 
 macro_rules! always {

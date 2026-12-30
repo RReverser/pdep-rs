@@ -9,8 +9,8 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Z17
+pub(crate) fn backend() -> &'static str {
+    "z17"
 }
 
 /// `64 - popcount(mask)`, modulo 64: an empty mask needs no shift because the

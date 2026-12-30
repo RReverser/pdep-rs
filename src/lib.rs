@@ -517,38 +517,9 @@ impl<T: ParallelBits> Hash for Mask<T> {
     }
 }
 
-/// What does the work.
-///
-/// Outside x86 the choice is made at compile time from the enabled target
-/// features, as in `-C target-cpu=native`. On x86 it is made when the program
-/// runs, unless the build can only run on CPUs with fast BMI2.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Backend {
-    /// `PDEP` and `PEXT` of x86 BMI2.
-    Bmi2,
-    /// `BDEP` and `BEXT` of the AArch64 SVE2 bit permutation extension.
-    Sve2,
-    /// `PDEPD` and `PEXTD` of PowerPC ISA 3.1.
-    Power10,
-    /// `BDEPG` and `BEXTG` of IBM z17.
-    Z17,
-    /// No hardware support: shifts and masks.
-    Software,
-}
-
-impl Backend {
-    /// The backend in use.
-    ///
-    /// On x86 this can depend on the CPU the program is running on.
-    #[must_use]
-    pub fn active() -> Self {
-        arch::backend()
-    }
-
-    /// Whether this backend is a hardware instruction.
-    #[must_use]
-    pub const fn is_hardware(self) -> bool {
-        !matches!(self, Self::Software)
-    }
+/// Names what does the work, for this crate's tests to report: it is not
+/// part of the API.
+#[doc(hidden)]
+pub fn backend() -> &'static str {
+    arch::backend()
 }

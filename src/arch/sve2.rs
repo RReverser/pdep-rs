@@ -7,8 +7,8 @@
 
 use core::arch::asm;
 
-pub(crate) fn backend() -> crate::Backend {
-    crate::Backend::Sve2
+pub(crate) fn backend() -> &'static str {
+    "sve2"
 }
 
 #[inline(always)]

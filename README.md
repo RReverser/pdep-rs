@@ -97,12 +97,10 @@ dependencies.
 | Target | Used when | Instructions | Tested |
 | --- | --- | --- | --- |
 | x86, x86-64 | the CPU has fast BMI2, checked at run time | `PDEP`, `PEXT` | on hardware; the check under QEMU as Zen 1, Zen 3, Haswell and Nehalem |
-| AArch64 | built with `sve2-bitperm` | `BDEP`, `BEXT` | under QEMU |
+| AArch64 | built with `sve2-bitperm` | `BDEP`, `BEXT` | on hardware |
 | PowerPC64 | built with `--cfg pdep_power10` | `PDEPD`, `PEXTD` | under QEMU |
 | s390x | built with `miscellaneous-extensions-4` (z17) | `BDEPG`, `BEXTG` | assembled only, never run |
 | anything else | always | shifts and masks | x86, AArch64, PowerPC64, s390x and RISC-V; builds for WebAssembly |
-
-`pdep::Backend::active()` says which one is in use.
 
 ### x86
 
@@ -136,8 +134,11 @@ enable one, tell rustc what the CPU can do, for example in
 rustflags = ["-C", "target-cpu=native"]
 ```
 
-- **AArch64**: the instructions are vector ones, so the values also move to
-  vector registers and back.
+- **AArch64**: name the feature with `-C target-feature=+sve2-bitperm`.
+  `target-cpu=native` may leave it out even on a CPU that has it, as it does
+  on the Neoverse V3 of GitHub's Arm runners with Rust 1.101. The
+  instructions are vector ones, so the values also move to vector registers
+  and back.
 - **Power10** has to be requested with `--cfg pdep_power10` in `RUSTFLAGS`,
   next to `-C target-cpu=pwr10`, because stable Rust does not expose PowerPC
   target features to conditional compilation. On nightly, the
