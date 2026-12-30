@@ -663,9 +663,25 @@ mod narrow_store {
     pub type U16 = u32;
 }
 
+/// The integers that the tables for 8 and 16 bits keep each value in.
+///
+/// x86 computes in 8 bits as well as it does in 32, but not in 16: there
+/// the compiler widens the result of every step with one more
+/// instruction. Values of 32 bits avoid this instruction.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod narrow_store {
+    pub type U8 = u8;
+    pub type U16 = u32;
+}
+
 /// The integers that the tables for 8 and 16 bits keep each value in: the
 /// integers themselves, which make the smallest tables.
-#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+#[cfg(not(any(
+    target_arch = "arm",
+    target_arch = "aarch64",
+    target_arch = "x86",
+    target_arch = "x86_64"
+)))]
 mod narrow_store {
     pub type U8 = u8;
     pub type U16 = u16;
