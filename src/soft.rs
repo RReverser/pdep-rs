@@ -275,10 +275,17 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 /// Only for 64 bits. A table for fewer bits takes shorter shifts, and the
 /// cores that run instructions in order make it faster with those: their
 /// vector instructions are slow.
-#[cfg(all(target_arch = "aarch64", target_feature = "aes"))]
+///
+/// A build that does not require the `aes` feature asks the operating
+/// system for it, which takes `std`.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")))]
 #[inline(always)]
 fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     if STEPS < 6 {
+        return None;
+    }
+    #[cfg(not(target_feature = "aes"))]
+    if !std::arch::is_aarch64_feature_detected!("aes") {
         return None;
     }
     let mut moves = [0; STEPS];
@@ -287,9 +294,9 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
     let mut i = 0;
     while i < STEPS {
         let mp: u64;
-        // SAFETY: `pmull` on 64-bit integers is part of the `aes` feature,
-        // and this function exists only in a build that requires a CPU
-        // with it; the instructions only read and write the registers.
+        // SAFETY: `pmull` on 64-bit integers is part of the `aes` feature.
+        // Either the build requires a CPU with it, or the check above
+        // found it. The instructions only read and write the registers.
         unsafe {
             core::arch::asm!(
                 // This code may be inlined into a crate built without the
@@ -304,7 +311,10 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
                 ones = in(vreg) u64::MAX,
                 mp_v = out(vreg) _,
                 mp = lateout(reg) mp,
-                options(pure, nomem, nostack, preserves_flags),
+                // Not `pure`: that would let the compiler run the
+                // instructions where the code does not, which may be
+                // before the check of the CPU.
+                options(nomem, nostack, preserves_flags),
             );
         }
         let mv = mp & m;
@@ -638,7 +648,7 @@ fn clmul_moves<const STEPS: usize>(mask: u64) -> Option<[u64; STEPS]> {
 #[cfg(not(any(
     target_arch = "x86",
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_feature = "aes"),
+    all(target_arch = "aarch64", any(target_feature = "aes", feature = "std")),
     all(
         target_arch = "riscv64",
         any(target_feature = "zbc", target_feature = "zbkc")

@@ -78,7 +78,8 @@ assert_eq!(pdep::nth_one(0b1011_0100_u8, 2), 5);
   mask type.
 - `T`: `u8`, `u16`, `u32`, `u64`, `u128` or `usize`.
 
-No dependencies, `no_std`.
+No dependencies. `no_std` without the default `std` Cargo feature, which only
+AArch64 uses: see [Prepared masks](#prepared-masks).
 
 ## Backends
 
@@ -167,14 +168,15 @@ that work as a small table:
   [carry-less multiplication](https://en.wikipedia.org/wiki/Carry-less_product)
   makes it up to 3 times faster. x86 asks the CPU at run time, and uses
   `pclmulqdq` only on a CPU that is fast at it. Little-endian 64-bit PowerPC
-  always has one. AArch64 needs `aes`, RISC-V needs `zbc` or `zbkc`, and
-  IBM Z needs `vector`, enabled in the build. AArch64 uses it for `u64` and
-  `u128` only. For `u8`, `Mask::new` reads the table from a fixed set of all
-  256.
+  always has one. RISC-V needs `zbc` or `zbkc`, and IBM Z needs `vector`,
+  enabled in the build. For `u8`, `Mask::new` reads the table from a fixed
+  set of all 256.
 
-  Rust 1.101 enables `aes` by default on the Apple AArch64 targets only. The
-  Linux, Android and Windows AArch64 targets need
-  `-C target-feature=+aes`, which nearly every 64-bit Arm CPU supports.
+  AArch64 needs `aes`, and uses it for `u64` and `u128` only. Rust 1.101
+  enables `aes` in the build on the Apple targets only. On the other
+  targets the crate asks the operating system at run time, which needs the
+  `std` Cargo feature. A build without `std` needs
+  `-C target-feature=+aes`.
 - `Mask::new_const` builds the table at compile time. The compiler then
   also removes the steps that mask does not need.
 - `Mask::extract` and `Mask::deposit` apply the table: about 30 simple

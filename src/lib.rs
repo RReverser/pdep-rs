@@ -126,6 +126,9 @@ macro_rules! required_by_build {
 mod arch;
 mod soft;
 
+#[cfg(feature = "std")]
+extern crate std;
+
 use core::hint::select_unpredictable;
 
 /// Deposit and extract for a 16-bit value with the 32-bit instruction.

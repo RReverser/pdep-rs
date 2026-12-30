@@ -11,6 +11,12 @@ keywords = ["pdep", "pext", "bmi2", "bits", "bit-manipulation"]
 categories = ["algorithms", "hardware-support", "no-std", "no-std::no-alloc"]
 exclude = [".github", ".gitignore"]
 
+[features]
+default = ["std"]
+# Lets the crate ask the operating system what the CPU has, where the CPU
+# cannot say that itself. Only AArch64 needs it.
+std = []
+
 [lints.rust.unexpected_cfgs]
 level = "warn"
 check-cfg = [
