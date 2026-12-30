@@ -209,7 +209,7 @@ pub trait Word: Copy + Eq + Hash + fmt::Debug + sealed::Sealed {
 /// ```
 ///
 /// A mask that is known at compile time can be prepared at compile time too,
-/// with [`ConstMask::to_mask`].
+/// with [`SoftwareMask::to_mask`].
 #[derive(Clone, Copy)]
 pub struct Mask<T: Word>(T::Prepared);
 
@@ -282,19 +282,23 @@ impl<T: Word> Hash for Mask<T> {
     }
 }
 
-/// A mask for `deposit` and `extract` at compile time, and the way to
-/// prepare a [`Mask`] at compile time.
+/// A mask whose `deposit` and `extract` are always the software
+/// implementation, which makes them `const fn`.
+///
+/// Use it to compute results at compile time, and to prepare a [`Mask`] at
+/// compile time with `to_mask`. At run time, use a [`Mask`]: it uses the
+/// hardware instructions where the CPU has them.
 ///
 /// The `deposit`, `extract` and `to_mask` methods exist for `u8`, `u16`,
 /// `u32`, `u64`, `u128` and `usize`. They are separate methods for each
 /// type, so the compiler must know the type before the call: write
-/// `ConstMask::new(0xF0_u8).to_mask()`, not `ConstMask::new(0xF0).to_mask()`.
+/// `SoftwareMask::new(0xF0_u8).to_mask()`, not `SoftwareMask::new(0xF0).to_mask()`.
 ///
 /// ```
-/// use pdep::{ConstMask, Mask};
+/// use pdep::{SoftwareMask, Mask};
 ///
 /// // The green field of an RGB565 pixel.
-/// const GREEN: ConstMask<u16> = ConstMask::new(0b00000_111111_00000);
+/// const GREEN: SoftwareMask<u16> = SoftwareMask::new(0b00000_111111_00000);
 ///
 /// // Computed by the compiler.
 /// const HALF_GREEN: u16 = GREEN.deposit(32);
@@ -305,13 +309,13 @@ impl<T: Word> Hash for Mask<T> {
 /// assert_eq!(GREEN_MASK.extract(0b11111_010100_00111), 20);
 /// ```
 ///
-/// `const` code cannot use the hardware instructions. So `deposit` and
-/// `extract` of this type are always the software implementation, and they
-/// redo its preparation on every call: at run time, use a [`Mask`].
+/// `deposit` and `extract` of this type also redo the preparation of the
+/// mask on every call. That costs nothing at compile time, and most of the
+/// call's time at run time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ConstMask<T: Word>(T);
+pub struct SoftwareMask<T: Word>(T);
 
-impl<T: Word> ConstMask<T> {
+impl<T: Word> SoftwareMask<T> {
     #[inline]
     #[must_use]
     pub const fn new(mask: T) -> Self {
@@ -354,7 +358,7 @@ macro_rules! word {
             }
         }
 
-        impl ConstMask<$T> {
+        impl SoftwareMask<$T> {
             /// Same as [`Mask::deposit`], in a `const` context.
             #[inline]
             #[must_use]

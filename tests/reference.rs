@@ -1,6 +1,6 @@
 //! Checks every entry point against a bit-by-bit reference implementation.
 
-use pdep::{ConstMask, Mask};
+use pdep::{Mask, SoftwareMask};
 
 /// A xorshift generator: plenty for picking test inputs.
 struct Rng(u64);
@@ -60,7 +60,7 @@ macro_rules! tests {
                 let deposited = reference_pdep(x, mask);
                 let extracted = reference_pext(x, mask);
                 let at_run_time = Mask::new(mask);
-                let constant = ConstMask::new(mask);
+                let constant = SoftwareMask::new(mask);
                 // Prepared the way a constant is, but used at run time.
                 let converted = constant.to_mask();
 
@@ -80,12 +80,12 @@ macro_rules! tests {
                 assert_eq!(
                     constant.deposit(x),
                     deposited,
-                    "ConstMask: deposit({x:#x}) into {mask:#x}"
+                    "SoftwareMask: deposit({x:#x}) into {mask:#x}"
                 );
                 assert_eq!(
                     constant.extract(x),
                     extracted,
-                    "ConstMask: extract({x:#x}) from {mask:#x}"
+                    "SoftwareMask: extract({x:#x}) from {mask:#x}"
                 );
                 assert_eq!(constant.get(), mask);
             }
@@ -151,7 +151,7 @@ macro_rules! tests {
             #[test]
             fn in_const_context() {
                 const BITS: $T = $T::MAX / 5 * 3;
-                const CONSTANT: ConstMask<$T> = ConstMask::new(BITS);
+                const CONSTANT: SoftwareMask<$T> = SoftwareMask::new(BITS);
                 const MASK: Mask<$T> = CONSTANT.to_mask();
                 const VALUE: $T = $T::MAX / 7;
                 const DEPOSITED: $T = CONSTANT.deposit(VALUE);
@@ -179,7 +179,7 @@ fn every_u8() {
         // Compare with the wider types, which take other code paths.
         let narrow = Mask::new(mask);
         let wide = Mask::new(u64::from(mask));
-        let constant = ConstMask::new(mask);
+        let constant = SoftwareMask::new(mask);
         for x in 0..=u8::MAX {
             assert_eq!(u64::from(narrow.deposit(x)), wide.deposit(x.into()));
             assert_eq!(u64::from(narrow.extract(x)), wide.extract(x.into()));
@@ -195,7 +195,7 @@ fn mask_is_a_value() {
 
     let mask = Mask::new(0xF0F0_u32);
     // However it was prepared.
-    let converted = ConstMask::new(0xF0F0_u32).to_mask();
+    let converted = SoftwareMask::new(0xF0F0_u32).to_mask();
     assert_eq!(mask, converted);
     assert_ne!(mask, Mask::new(0x0F0F));
     assert_eq!(format!("{mask:?}"), "Mask(61680)");
@@ -203,10 +203,10 @@ fn mask_is_a_value() {
     assert_eq!(format!("{converted:x?}"), "Mask(f0f0)");
     assert!(HashSet::from([mask]).contains(&converted));
 
-    let constant = ConstMask::new(0xF0F0_u32);
-    assert_eq!(constant, ConstMask::new(0xF0F0));
-    assert_eq!(format!("{constant:x?}"), "ConstMask(f0f0)");
-    assert!(HashSet::from([constant]).contains(&ConstMask::new(0xF0F0)));
+    let constant = SoftwareMask::new(0xF0F0_u32);
+    assert_eq!(constant, SoftwareMask::new(0xF0F0));
+    assert_eq!(format!("{constant:x?}"), "SoftwareMask(f0f0)");
+    assert!(HashSet::from([constant]).contains(&SoftwareMask::new(0xF0F0)));
 }
 
 /// Whether this is an x86 CPU with BMI2 that isn't microcode, which on AMD
